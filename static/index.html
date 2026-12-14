@@ -1,0 +1,707 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090c0d">
+  <title>PitchLine — Investor Hotline</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root { color-scheme: dark; --bg: #090c0d; --panel: #101516; --line: #222b2c; --muted: #82908e; --green: #b7f36b; --red: #ff6268; --gold: #f5bf5b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; color: #eef4ed; background: radial-gradient(ellipse at 50% -18%, #1c2923 0, transparent 46%), var(--bg); font-family: Manrope, sans-serif; }
+    .mono { font-family: "DM Mono", monospace; }
+    .grid-bg { background-image: linear-gradient(#ffffff04 1px, transparent 1px), linear-gradient(90deg, #ffffff04 1px, transparent 1px); background-size: 40px 40px; }
+    .panel { background: linear-gradient(145deg, #121918, #0d1112); border: 1px solid var(--line); box-shadow: 0 16px 50px #00000020; }
+    .meter-ring { transform: rotate(-90deg); }
+    .meter-progress { transition: stroke-dashoffset 800ms cubic-bezier(.2,.8,.2,1), stroke 500ms ease; }
+    .shark-live { animation: pulse 1.8s ease-in-out infinite; }
+    @keyframes pulse { 50% { box-shadow: 0 0 0 6px #f5bf5b18, 0 0 32px #ff626830; } }
+    .scrollbar::-webkit-scrollbar { width: 5px; }
+    .scrollbar::-webkit-scrollbar-thumb { background: #34403d; border-radius: 9px; }
+    .flag-item { animation: rise .3s ease both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+    .modal-backdrop { background: #030505d9; backdrop-filter: blur(12px); }
+  </style>
+</head>
+<body class="grid-bg">
+  <main class="mx-auto max-w-7xl px-4 pb-8 pt-5 sm:px-7 lg:px-10">
+    <header class="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
+      <a href="/" class="flex items-center gap-3 no-underline">
+        <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-[#b7f36b] text-lg font-extrabold text-[#10170c]">P</span>
+        <span><span class="block text-lg font-extrabold tracking-tight">PITCH<span class="text-[#b7f36b]">LINE</span></span><span class="mono block text-[9px] uppercase tracking-[.25em] text-[#82908e]">Founder stress test · live</span></span>
+      </a>
+      <div class="flex items-center gap-3">
+        <span id="connectionDot" class="h-2 w-2 rounded-full bg-[#f5bf5b]"></span>
+        <span id="connectionLabel" class="mono text-[10px] uppercase tracking-[.16em] text-[#82908e]">Connecting room</span>
+        <button id="leaderboardToggle" class="rounded-lg border border-[#f5bf5b]/25 px-3 py-2 text-xs font-semibold text-[#f5cf82] transition hover:border-[#f5bf5b]/60">Top valuations</button>
+        <button id="newRoom" class="ml-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-[#c5d0ca] transition hover:border-[#b7f36b]/50 hover:text-[#b7f36b]">New room ↗</button>
+      </div>
+    </header>
+
+    <section class="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <div>
+        <p class="mono mb-2 text-[10px] uppercase tracking-[.24em] text-[#82908e]">Your private pitch room</p>
+        <div class="flex items-center gap-3">
+          <h1 id="pinDisplay" class="mono text-4xl font-medium tracking-[.3em] text-white sm:text-5xl">----</h1>
+          <button id="copyPin" title="Copy room PIN" class="rounded-md border border-white/10 px-2.5 py-2 text-[10px] uppercase tracking-wider text-[#9ba8a1] hover:border-white/30">Copy</button>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 rounded-full border border-white/10 bg-white/[.025] px-3 py-2">
+        <span class="h-1.5 w-1.5 rounded-full bg-[#b7f36b]"></span>
+        <span class="mono text-[10px] uppercase tracking-[.17em] text-[#aebbb4]">Private line · room-scoped</span>
+      </div>
+    </section>
+
+    <section class="grid gap-5 lg:grid-cols-[1.05fr_1.25fr_.9fr]">
+      <article class="panel flex min-h-[310px] flex-col items-center justify-center rounded-2xl p-6">
+        <div class="mb-2 flex w-full items-center justify-between">
+          <span class="mono text-[10px] uppercase tracking-[.2em] text-[#82908e]">Deal meter</span>
+          <span id="dealMood" class="mono text-[10px] uppercase tracking-[.16em] text-[#b7f36b]">IN PLAY</span>
+        </div>
+        <div class="relative my-2 h-52 w-52">
+          <svg class="meter-ring h-full w-full" viewBox="0 0 200 200" aria-label="Deal meter">
+            <circle cx="100" cy="100" r="83" fill="none" stroke="#26302d" stroke-width="12"></circle>
+            <circle id="meterStroke" class="meter-progress" cx="100" cy="100" r="83" fill="none" stroke="#b7f36b" stroke-width="12" stroke-linecap="round" stroke-dasharray="521.5" stroke-dashoffset="312.9"></circle>
+          </svg>
+          <div class="absolute inset-0 flex flex-col items-center justify-center">
+            <span id="dealValue" class="text-6xl font-extrabold tracking-[-.07em]">40</span>
+            <span class="mono mt-1 text-[9px] uppercase tracking-[.24em] text-[#82908e]">investor interest</span>
+          </div>
+        </div>
+        <div class="w-full">
+          <div class="mb-2 flex justify-between text-[10px] text-[#82908e]"><span>NO DEAL</span><span>TERM SHEET</span></div>
+          <div class="h-1.5 overflow-hidden rounded-full bg-[#26302d]"><div id="dealBar" class="h-full rounded-full bg-[#b7f36b] transition-all duration-700" style="width:40%"></div></div>
+        </div>
+      </article>
+
+      <article class="panel flex min-h-[310px] flex-col justify-between rounded-2xl p-6">
+        <div class="flex items-center justify-between">
+          <span class="mono text-[10px] uppercase tracking-[.2em] text-[#82908e]">Live offer</span>
+          <span id="statusBadge" class="mono rounded-full border border-white/10 px-2.5 py-1 text-[9px] uppercase tracking-[.16em] text-[#9ba8a1]">Waiting for founder</span>
+        </div>
+        <div class="py-5">
+          <p class="mono mb-2 text-[10px] uppercase tracking-[.15em] text-[#82908e]">Indicative valuation</p>
+          <p id="valuationValue" class="text-4xl font-bold tracking-[-.05em] sm:text-5xl">$500,000</p>
+          <p class="mt-2 text-xs text-[#74817b]">The number moves with the quality of your answers.</p>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="rounded-xl border border-white/[.07] bg-black/20 p-4">
+            <div class="mb-3 flex items-center justify-between"><span class="mono text-[9px] uppercase tracking-[.16em] text-[#82908e]">Time left</span><span class="h-1.5 w-1.5 rounded-full bg-[#f5bf5b]"></span></div>
+                <div id="clockValue" class="mono text-3xl font-medium tabular-nums">01:30</div>
+          </div>
+          <div id="sharkCard" class="rounded-xl border border-[#b7f36b]/15 bg-[#b7f36b]/[.04] p-4 transition-all">
+            <div class="mb-3 flex items-center justify-between"><span class="mono text-[9px] uppercase tracking-[.16em] text-[#82908e]">On the line</span><span id="sharkDot" class="h-1.5 w-1.5 rounded-full bg-[#b7f36b]"></span></div>
+            <div id="sharkName" class="text-sm font-bold text-[#d9f9b5]">Victor Vance</div>
+            <div id="sharkRole" class="mono mt-1 text-[9px] uppercase tracking-[.1em] text-[#82908e]">Lead investor</div>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel flex min-h-[310px] flex-col rounded-2xl p-5">
+        <div class="mb-4 flex items-center justify-between">
+          <div><h2 class="text-sm font-bold">Investor signals</h2><p class="mono mt-1 text-[9px] uppercase tracking-[.15em] text-[#82908e]">What moved the needle</p></div>
+          <span class="mono text-[9px] text-[#82908e]">LIVE FEED</span>
+        </div>
+        <div class="grid min-h-0 flex-1 grid-rows-2 gap-3">
+          <div class="overflow-hidden rounded-xl border border-[#ff6268]/10 bg-[#ff6268]/[.025] p-3">
+            <div class="mb-2 flex items-center gap-2"><span class="h-1.5 w-1.5 rounded-full bg-[#ff6268]"></span><span class="mono text-[9px] uppercase tracking-[.16em] text-[#ff8589]">Red flags</span></div>
+            <ul id="redFlags" class="scrollbar max-h-20 space-y-1.5 overflow-y-auto text-xs text-[#d5a5a4]"><li class="text-[#6e7975]">No warning signs yet</li></ul>
+          </div>
+          <div class="overflow-hidden rounded-xl border border-[#b7f36b]/10 bg-[#b7f36b]/[.025] p-3">
+            <div class="mb-2 flex items-center gap-2"><span class="h-1.5 w-1.5 rounded-full bg-[#b7f36b]"></span><span class="mono text-[9px] uppercase tracking-[.16em] text-[#b7f36b]">Green flags</span></div>
+            <ul id="greenFlags" class="scrollbar max-h-20 space-y-1.5 overflow-y-auto text-xs text-[#b8d5a0]"><li class="text-[#6e7975]">Earn your first signal</li></ul>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="mt-5 grid gap-5 lg:grid-cols-[1.5fr_1fr]">
+      <article class="panel rounded-2xl p-5">
+        <div class="mb-4 flex items-center justify-between">
+          <div><h2 class="text-sm font-bold">Call transcript</h2><p class="mono mt-1 text-[9px] uppercase tracking-[.15em] text-[#82908e]">Founder ↔ investor · real-time</p></div>
+          <span class="mono text-[9px] text-[#82908e]">ENCRYPTED ROOM</span>
+        </div>
+        <div id="transcript" class="scrollbar h-[218px] space-y-4 overflow-y-auto pr-2">
+          <div class="flex gap-3"><span class="mono mt-0.5 text-[9px] text-[#b7f36b]">SYS</span><p class="text-xs leading-relaxed text-[#83908a]">Your room is ready. Make your case when the call connects.</p></div>
+        </div>
+        <div id="transcriptStatus" class="mono mt-3 min-h-4 text-[9px] uppercase tracking-[.12em] text-[#f5bf5b]"></div>
+      </article>
+      <article class="panel rounded-2xl p-5">
+        <div class="mb-3 flex items-center justify-between">
+          <div><h2 class="text-sm font-bold">Investor notes</h2><p class="mono mt-1 text-[9px] uppercase tracking-[.15em] text-[#82908e]">Live read on the room</p></div>
+          <span class="mono text-[9px] text-[#82908e]">ROOM LOG</span>
+        </div>
+        <div id="activityFeed" class="scrollbar h-[218px] space-y-3 overflow-y-auto pr-2">
+          <p class="text-xs leading-relaxed text-[#718078]">Every answer changes the deal. Keep it concrete: customers, revenue, margin, and why you win.</p>
+        </div>
+      </article>
+    </section>
+
+    <!-- TEMPORARY: Remove this handset component and /static/phone-call.js when browser calling is replaced by Twilio. -->
+    <section id="temporaryPhoneHandset" aria-label="Temporary browser phone handset" class="panel sticky bottom-0 z-30 mt-5 rounded-2xl p-4 shadow-[0_-16px_40px_#090c0ddd] sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="flex h-6 w-6 items-center justify-center rounded-md bg-[#b7f36b]/10 text-xs text-[#b7f36b]">☎</span>
+          <h2 class="text-xs font-bold">Phone Handset</h2>
+          <span class="mono rounded border border-[#f5bf5b]/20 px-1.5 py-0.5 text-[8px] uppercase tracking-wider text-[#f5cf82]">Temporary · browser call</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <span id="phoneCallStatus" aria-live="polite" class="mono text-[9px] uppercase tracking-[.13em] text-[#82908e]">Connecting handset…</span>
+          <span id="phoneCallTimer" class="mono text-sm font-medium tabular-nums text-[#f5cf82]">01:30</span>
+          <button id="phoneMute" type="button" aria-pressed="true" class="rounded-lg border border-[#b7f36b]/40 px-2.5 py-1.5 text-[10px] font-semibold text-[#b7f36b] transition">Mute</button>
+        </div>
+      </div>
+      <div class="mt-3 flex flex-wrap items-center gap-3">
+        <button id="phoneCallButton" type="button" class="rounded-xl bg-[#b7f36b] px-5 py-3 text-xs font-extrabold text-[#15200d] transition hover:bg-[#caff8b] disabled:cursor-not-allowed disabled:opacity-40" disabled>Start Call</button>
+        <span id="phoneInterim" aria-live="polite" class="mono min-h-4 flex-1 text-[10px] text-[#f5cf82]"></span>
+        <a id="phoneTypeToggle" href="#" class="text-[10px] text-[#65716d] underline decoration-white/10 underline-offset-2 transition hover:text-[#aebbb4]">Type instead</a>
+      </div>
+      <form id="phoneForm" class="mt-2 hidden">
+        <input id="phoneInput" autocomplete="off" maxlength="2000" placeholder="Type your pitch or reply, then press Enter…" class="w-full rounded-xl border border-white/10 bg-black/25 px-4 py-3 text-sm text-white outline-none placeholder:text-[#65716d] focus:border-[#b7f36b]/50" disabled>
+      </form>
+      <p class="mt-2 text-[10px] text-[#65716d]">Hands-free voice call · browser speech recognition required for automatic turn-taking.</p>
+    </section>
+    <footer class="mono mt-5 flex flex-wrap justify-between gap-2 text-[9px] uppercase tracking-[.13em] text-[#52605a]"><span>PitchLine · Deal room simulator</span><span>Pitch bravely. The clock is real.</span></footer>
+  </main>
+
+  <div id="leaderboardBackdrop" class="fixed inset-0 z-40 hidden bg-black/70 backdrop-blur-sm"></div>
+  <aside id="leaderboardDrawer" aria-hidden="true" class="panel fixed inset-y-0 right-0 z-40 flex w-full max-w-md translate-x-full flex-col border-l border-white/10 p-6 shadow-2xl transition-transform duration-300">
+    <div class="mb-7 flex items-start justify-between gap-4">
+      <div><p class="mono text-[9px] uppercase tracking-[.22em] text-[#f5bf5b]">PitchLine investor tape</p><h2 class="mt-2 text-2xl font-extrabold tracking-tight">Top Valuations Leaderboard</h2><p class="mt-1 text-xs text-[#82908e]">Funded pitches, ranked by offer.</p></div>
+      <button id="leaderboardClose" class="rounded-lg border border-white/10 px-3 py-2 text-xs text-[#9ba8a1] hover:border-white/30" aria-label="Close leaderboard">✕</button>
+    </div>
+    <div class="mono mb-3 grid grid-cols-[2rem_1fr_auto] gap-3 border-b border-white/10 pb-2 text-[9px] uppercase tracking-[.16em] text-[#708079]"><span>#</span><span>Startup</span><span>Offer</span></div>
+    <ol id="leaderboardList" class="scrollbar flex-1 space-y-3 overflow-y-auto pr-1"><li class="text-xs text-[#718078]">Loading funded pitches…</li></ol>
+    <p class="mono mt-5 border-t border-white/10 pt-4 text-[9px] uppercase tracking-[.13em] text-[#59665f]">Top 10 · funded deals only</p>
+  </aside>
+
+  <div id="verdictModal" class="modal-backdrop fixed inset-0 z-50 hidden items-center justify-center p-4">
+    <div class="panel relative w-full max-w-lg overflow-hidden rounded-3xl p-7 sm:p-9">
+      <div id="verdictGlow" class="pointer-events-none absolute -right-20 -top-20 h-56 w-56 rounded-full bg-[#b7f36b]/10 blur-3xl"></div>
+      <div class="relative">
+        <div class="mb-6 flex items-start justify-between"><div><p id="verdictKicker" class="mono text-[9px] uppercase tracking-[.25em] text-[#b7f36b]">Investment decision</p><h2 id="verdictTitle" class="mt-2 text-3xl font-extrabold tracking-tight">Term Sheet</h2></div><span id="verdictIcon" class="text-3xl">✦</span></div>
+        <div class="mb-5 rounded-2xl border border-white/10 bg-black/20 p-5">
+          <div class="mono text-[9px] uppercase tracking-[.17em] text-[#82908e]">Indicative valuation</div>
+          <div id="verdictValuation" class="mt-2 text-3xl font-bold">$500,000</div>
+          <div class="mt-3 flex items-center justify-between text-xs text-[#82908e]"><span>Deal meter</span><span id="verdictScore" class="mono text-white">40 / 100</span></div>
+        </div>
+        <p id="verdictSummary" class="mb-5 text-sm leading-relaxed text-[#bac5bd]"></p>
+        <div id="verdictDetails" class="mb-7 space-y-2 text-xs text-[#9eaba4]"></div>
+        <div class="flex gap-3"><button id="shareVerdict" class="flex-1 rounded-xl bg-[#b7f36b] px-4 py-3 text-xs font-extrabold text-[#15200d] hover:bg-[#caff8b]">Copy scorecard</button><button id="closeVerdict" class="rounded-xl border border-white/10 px-4 py-3 text-xs font-semibold text-[#bac5bd] hover:border-white/25">Close</button></div>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="pointer-events-none fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 translate-y-3 rounded-lg border border-white/10 bg-[#161e1c] px-4 py-3 text-xs text-white opacity-0 shadow-xl transition-all"></div>
+
+  <script src="/static/voice.js"></script>
+  <script src="/static/phone-call.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let pin = "";
+    let roomId = "";
+    let founderId = "";
+    let dashboardSocket;
+    let simulatorSocket;
+    let state;
+    let partialReply = "";
+    let liveReply = "";
+    let replyStreaming = false;
+    let suppressNextSpeech = false;
+    let speechReplyBuffer = "";
+    let speechReplyShark = 1;
+    const voicePlayback = window.PitchLineVoice.createVoicePlayback(window);
+    const phoneCall = window.PitchLinePhoneCall.createPhoneCallController({
+      document,
+      host: window,
+      playback: voicePlayback,
+      getLiveReply: () => liveReply || partialReply || speechReplyBuffer,
+      onTranscript: (text) => {
+        partialReply = "";
+        liveReply = "";
+        replyStreaming = false;
+        suppressNextSpeech = false;
+        speechReplyBuffer = "";
+        speechReplyShark = state?.active_shark === 2 ? 2 : 1;
+        $("transcriptStatus").textContent = "INVESTOR IS THINKING…";
+        if (state) {
+          state.history.push({ role: "user", text });
+          renderTranscript(state.history);
+        }
+      },
+      emit: (type, payload = {}) => {
+        if (simulatorSocket?.readyState !== WebSocket.OPEN) {
+          showToast("The browser call is disconnected.");
+          return false;
+        }
+        const messageType = type === "end_call" ? "end_call" : type;
+        simulatorSocket.send(JSON.stringify({
+          type: messageType,
+          ...payload,
+          room_id: roomId,
+          founder_id: founderId
+        }));
+        return true;
+      }
+    });
+    let toastTimer;
+
+    function showToast(message) {
+      const toast = $("toast");
+      toast.textContent = message;
+      toast.classList.remove("opacity-0", "translate-y-3");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.add("opacity-0", "translate-y-3"), 2400);
+    }
+
+    function setConnection(connected, message) {
+      $("connectionDot").className = `h-2 w-2 rounded-full ${connected ? "bg-[#b7f36b]" : "bg-[#f5bf5b]"}`;
+      $("connectionLabel").textContent = message;
+    }
+
+    function appendFeed(message, level = "info") {
+      const feed = $("activityFeed");
+      if (feed.children.length === 1 && feed.children[0].tagName === "P") feed.replaceChildren();
+      const row = document.createElement("div");
+      row.className = "flag-item flex gap-2 border-b border-white/[.05] pb-2.5";
+      const dot = document.createElement("span");
+      dot.className = `mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${level === "takeover" ? "bg-[#f5bf5b]" : level === "error" || level === "warning" ? "bg-[#ff6268]" : "bg-[#b7f36b]"}`;
+      const text = document.createElement("p");
+      text.className = "text-[11px] leading-relaxed text-[#aab6ae]";
+      text.textContent = message;
+      row.append(dot, text);
+      feed.append(row);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    function renderFlags(target, flags, emptyText, kind) {
+      const list = $(target);
+      list.replaceChildren();
+      const items = flags.slice(-8).reverse();
+      if (!items.length) {
+        const empty = document.createElement("li");
+        empty.className = "text-[#6e7975]";
+        empty.textContent = emptyText;
+        list.append(empty);
+        return;
+      }
+      items.forEach((flag) => {
+        const item = document.createElement("li");
+        item.className = "flag-item flex items-start gap-2";
+        const mark = document.createElement("span");
+        mark.className = kind === "red" ? "text-[#ff6268]" : "text-[#b7f36b]";
+        mark.textContent = kind === "red" ? "−" : "+";
+        const label = document.createElement("span");
+        label.textContent = flag;
+        item.append(mark, label);
+        list.append(item);
+      });
+    }
+
+    function renderTranscript(history) {
+      const area = $("transcript");
+      area.replaceChildren();
+      if (!history.length) {
+        const empty = document.createElement("div");
+        empty.className = "flex gap-3";
+        empty.innerHTML = '<span class="mono mt-0.5 text-[9px] text-[#b7f36b]">SYS</span><p class="text-xs leading-relaxed text-[#83908a]">Your room is ready. Make your case when the call connects.</p>';
+        area.append(empty);
+      }
+      history.slice(-30).forEach((line) => {
+        const row = document.createElement("div");
+        row.className = "flex gap-3";
+        const role = document.createElement("span");
+        const founder = line.role === "user";
+        role.className = `mono mt-0.5 w-8 shrink-0 text-[9px] ${founder ? "text-[#82908e]" : "text-[#b7f36b]"}`;
+        role.textContent = founder ? "YOU" : (line.shark === 2 ? "ELENA" : "VICTOR");
+        const text = document.createElement("p");
+        text.className = `text-xs leading-relaxed ${founder ? "text-[#cbd4ce]" : "text-[#e7f2e7]"}`;
+        text.textContent = line.text;
+        row.append(role, text);
+        area.append(row);
+      });
+      if (partialReply) {
+        const row = document.createElement("div");
+        row.className = "flex gap-3";
+        const role = document.createElement("span");
+        role.className = "mono mt-0.5 w-8 shrink-0 text-[9px] text-[#b7f36b]";
+        role.textContent = speechReplyShark === 2 ? "ELENA" : "VICTOR";
+        const text = document.createElement("p");
+        text.className = "text-xs leading-relaxed text-[#e7f2e7]";
+        text.textContent = partialReply;
+        row.append(role, text);
+        area.append(row);
+      }
+      area.scrollTop = area.scrollHeight;
+    }
+
+    function renderVerdict(card) {
+      if (!card) return;
+      const funded = card.type === "term_sheet";
+      $("verdictTitle").textContent = card.title;
+      $("verdictKicker").textContent = funded ? "Investment decision · approved" : "Investment decision · declined";
+      $("verdictKicker").className = `mono text-[9px] uppercase tracking-[.25em] ${funded ? "text-[#b7f36b]" : "text-[#ff8589]"}`;
+      $("verdictIcon").textContent = funded ? "✦" : "×";
+      $("verdictGlow").className = `pointer-events-none absolute -right-20 -top-20 h-56 w-56 rounded-full blur-3xl ${funded ? "bg-[#b7f36b]/10" : "bg-[#ff6268]/10"}`;
+      $("verdictValuation").textContent = formatMoney(card.valuation);
+      $("verdictScore").textContent = `${card.deal_meter} / 100`;
+      $("verdictSummary").textContent = card.summary;
+      const details = $("verdictDetails");
+      details.replaceChildren();
+      const entries = funded ? card.terms : (card.red_flags.length ? card.red_flags : [card.roast]);
+      entries.forEach((entry) => {
+        const line = document.createElement("div");
+        line.className = "flex gap-2";
+        const icon = document.createElement("span");
+        icon.className = funded ? "text-[#b7f36b]" : "text-[#ff6268]";
+        icon.textContent = funded ? "✓" : "!";
+        const text = document.createElement("span");
+        text.textContent = entry;
+        line.append(icon, text);
+        details.append(line);
+      });
+      $("verdictModal").classList.remove("hidden");
+      $("verdictModal").classList.add("flex");
+    }
+
+    function formatMoney(value) {
+      return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
+    }
+
+    async function loadLeaderboard() {
+      const list = $("leaderboardList");
+      list.replaceChildren();
+      const loading = document.createElement("li");
+      loading.className = "text-xs text-[#718078]";
+      loading.textContent = "Loading funded pitches…";
+      list.append(loading);
+      try {
+        const response = await fetch("/api/leaderboard");
+        if (!response.ok) throw new Error("Leaderboard is temporarily unavailable.");
+        const result = await response.json();
+        const pitches = result.pitches || [];
+        list.replaceChildren();
+        if (!pitches.length) {
+          const empty = document.createElement("li");
+          empty.className = "rounded-xl border border-white/[.06] bg-white/[.02] p-4 text-xs text-[#82908e]";
+          empty.textContent = "No funded pitches yet. Earn your first term sheet to take the top spot.";
+          list.append(empty);
+          return;
+        }
+        pitches.forEach((pitch, index) => {
+          const item = document.createElement("li");
+          item.className = "grid grid-cols-[2rem_1fr_auto] items-center gap-3 rounded-xl border border-white/[.06] bg-black/20 p-3";
+          const rank = document.createElement("span");
+          rank.className = `mono text-sm ${index < 3 ? "text-[#f5bf5b]" : "text-[#718078]"}`;
+          rank.textContent = String(index + 1).padStart(2, "0");
+          const detail = document.createElement("div");
+          detail.className = "min-w-0";
+          const summary = document.createElement("p");
+          summary.className = "truncate text-xs font-semibold text-[#dce5df]";
+          summary.textContent = pitch.startup_summary || "Funded founder";
+          const score = document.createElement("p");
+          score.className = "mono mt-1 text-[9px] uppercase tracking-[.12em] text-[#7d8a82]";
+          score.textContent = `DEAL METER ${pitch.deal_meter} · ${pitch.active_shark === 2 ? "ELENA" : "VICTOR"}`;
+          detail.append(summary, score);
+          const offer = document.createElement("span");
+          offer.className = "mono text-sm font-medium text-[#b7f36b]";
+          offer.textContent = formatMoney(pitch.valuation);
+          item.append(rank, detail, offer);
+          if (pitch.id) {
+            item.classList.add("cursor-pointer", "transition", "hover:border-[#f5bf5b]/30");
+            item.title = "Open this term sheet";
+            item.addEventListener("click", () => {
+              location.href = `/verdict/${encodeURIComponent(pitch.id)}`;
+            });
+          }
+          list.append(item);
+        });
+      } catch (error) {
+        list.replaceChildren();
+        const failure = document.createElement("li");
+        failure.className = "text-xs text-[#ff8589]";
+        failure.textContent = error.message;
+        list.append(failure);
+      }
+    }
+
+    async function loadSharedVerdict(pitchId) {
+      const response = await fetch(`/api/verdict/${encodeURIComponent(pitchId)}`);
+      if (!response.ok) throw new Error("This shared verdict could not be found.");
+      const pitch = await response.json();
+      const funded = pitch.verdict === "FUNDED";
+      $("pinDisplay").textContent = pitch.pin || "SHARED";
+      $("connectionDot").className = "h-2 w-2 rounded-full bg-[#b7f36b]";
+      $("connectionLabel").textContent = "Shareable verdict";
+      $("statusBadge").textContent = "Archived decision · read only";
+      $("phoneCallStatus").textContent = "Shared verdict · browser call unavailable";
+      $("phoneCallButton").disabled = true;
+      $("phoneCallButton").textContent = "Archived Call";
+      $("phoneInput").disabled = true;
+      $("phoneMute").disabled = true;
+      state = {
+        verdict_card: {
+          type: funded ? "term_sheet" : "rejection",
+          title: funded ? "Term Sheet" : "Brutal Rejection Scorecard",
+          outcome: pitch.verdict,
+          pitch_id: pitch.id,
+          valuation: pitch.valuation,
+          deal_meter: pitch.deal_meter,
+          summary: pitch.startup_summary,
+          terms: funded ? [
+            "Subject to diligence",
+            "One board seat, non-negotiable",
+            "Close before the next founder demo day"
+          ] : undefined,
+          red_flags: pitch.red_flags || [],
+          roast: (pitch.red_flags || []).join(", ") || "The numbers did not make the case. Come back with customers, not adjectives."
+        }
+      };
+      renderVerdict(state.verdict_card);
+    }
+
+    function renderState(next) {
+      state = next;
+      phoneCall.handleServerMessage({ type: "state", state: next });
+      $("pinDisplay").textContent = pin;
+      const meter = Math.max(0, Math.min(100, next.deal_meter));
+      $("dealValue").textContent = meter;
+      $("meterStroke").style.strokeDashoffset = String(521.5 * (1 - meter / 100));
+      const meterColor = meter >= 65 ? "#b7f36b" : meter <= 20 ? "#ff6268" : "#f5bf5b";
+      $("meterStroke").style.stroke = meterColor;
+      $("dealBar").style.width = `${meter}%`;
+      $("dealBar").style.backgroundColor = meterColor;
+      $("dealMood").textContent = meter >= 65 ? "TERM SHEET ZONE" : meter <= 20 ? "DEAL AT RISK" : "IN PLAY";
+      $("dealMood").style.color = meterColor;
+      $("valuationValue").textContent = formatMoney(next.valuation);
+      const secs = Math.max(0, next.clock_seconds);
+      $("clockValue").textContent = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
+      $("clockValue").className = `mono text-3xl font-medium tabular-nums ${secs <= 10 ? "text-[#ff6268]" : ""}`;
+      const closing = next.status === "closing";
+      $("statusBadge").textContent = next.status === "ended" ? "Call concluded" : closing ? "Delivering final words" : next.status === "live" ? "Call in progress" : "Waiting for founder";
+      $("statusBadge").className = `mono rounded-full border px-2.5 py-1 text-[9px] uppercase tracking-[.16em] ${next.status === "ended" ? "border-[#ff6268]/20 text-[#ff8589]" : closing ? "border-[#f5bf5b]/25 text-[#f5cf82]" : next.status === "live" ? "border-[#b7f36b]/20 text-[#b7f36b]" : "border-white/10 text-[#9ba8a1]"}`;
+      const elena = next.active_shark === 2;
+      $("sharkName").textContent = elena ? "Elena Rostova" : "Victor Vance";
+      $("sharkRole").textContent = elena ? "Rival investor · takeover" : "Lead investor";
+      $("sharkName").className = `text-sm font-bold ${elena ? "text-[#ffd17a]" : "text-[#d9f9b5]"}`;
+      $("sharkDot").className = `h-1.5 w-1.5 rounded-full ${elena ? "bg-[#ff6268]" : "bg-[#b7f36b]"}`;
+      $("sharkCard").className = `rounded-xl border p-4 transition-all ${elena ? "shark-live border-[#f5bf5b]/30 bg-[#f5bf5b]/[.06]" : "border-[#b7f36b]/15 bg-[#b7f36b]/[.04]"}`;
+      renderFlags("redFlags", next.red_flags, "No warning signs yet", "red");
+      renderFlags("greenFlags", next.green_flags, "Earn your first signal", "green");
+      if (next.history.some((entry) => entry.role === "assistant" && entry.text === partialReply)) partialReply = "";
+      renderTranscript(next.history);
+      (next.alerts || []).slice(-5).forEach((alert) => {
+        const key = `${alert.level}:${alert.message}`;
+        if (!window._seenAlerts) window._seenAlerts = new Set();
+        if (!window._seenAlerts.has(key)) {
+          window._seenAlerts.add(key);
+          appendFeed(alert.message, alert.level);
+        }
+      });
+      if (next.verdict_card) renderVerdict(next.verdict_card);
+    }
+
+    function connectSockets() {
+      const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+      const activeRoomId = roomId;
+      const activeFounderId = founderId;
+      const binding = new URLSearchParams({
+        room_id: activeRoomId,
+        founder_id: activeFounderId
+      });
+      const dashboard = new WebSocket(`${scheme}//${location.host}/ws/dashboard/${encodeURIComponent(activeRoomId)}?${binding}`);
+      dashboardSocket = dashboard;
+      dashboard.onopen = () => {
+        if (dashboardSocket === dashboard) setConnection(true, "Room live");
+      };
+      dashboard.onmessage = (event) => {
+        if (dashboardSocket !== dashboard) return;
+        const message = JSON.parse(event.data);
+        if (message.type === "state") renderState(message.state);
+        if (message.type === "alert") appendFeed(message.message, message.level);
+      };
+      dashboard.onclose = () => {
+        if (dashboardSocket === dashboard) setConnection(false, "Dashboard disconnected");
+      };
+
+      const simulator = new WebSocket(`${scheme}//${location.host}/ws/sim/${encodeURIComponent(activeRoomId)}?${binding}`);
+      simulatorSocket = simulator;
+      simulator.onopen = () => {
+        if (simulatorSocket !== simulator) {
+          simulator.close();
+          return;
+        }
+        simulator.send(JSON.stringify({
+          type: "join",
+          room_id: activeRoomId,
+          founder_id: activeFounderId
+        }));
+      };
+      simulator.onmessage = (event) => {
+        if (simulatorSocket !== simulator) return;
+        const message = JSON.parse(event.data);
+        phoneCall.handleServerMessage(message);
+        if (message.type === "joined") {
+          if (state) renderState(state);
+        }
+        if (message.type === "state") renderState(message.state);
+        if (message.type === "token") {
+          if (message.shark === 1 || message.shark === 2) speechReplyShark = message.shark;
+          const token = message.token || "";
+          replyStreaming = !message.last;
+          partialReply += token;
+          speechReplyBuffer += token;
+          const lastEntry = state?.history.at(-1);
+          if (message.last && lastEntry?.role === "assistant" && lastEntry.text === partialReply) {
+            partialReply = "";
+          }
+          liveReply = partialReply || speechReplyBuffer;
+          $("transcriptStatus").textContent = message.last ? "" : "INVESTOR IS RESPONDING…";
+          renderTranscript(state?.history || []);
+          if (message.last) {
+            if (suppressNextSpeech && !message.closing) {
+              suppressNextSpeech = false;
+            } else {
+              suppressNextSpeech = false;
+              phoneCall.speak(
+                speechReplyBuffer,
+                speechReplyShark,
+                Boolean(message.closing)
+              );
+            }
+            speechReplyBuffer = "";
+          }
+        }
+        if (message.type === "call_ending" || message.type === "call_ended") {
+          replyStreaming = false;
+          $("transcriptStatus").textContent = "CALL ENDED BY THE PITCHLINE SERVER";
+        }
+        if (message.type === "assistant") {
+          liveReply = message.text;
+          partialReply = "";
+          const lastEntry = state?.history.at(-1);
+          if (state && (lastEntry?.role !== "assistant" || lastEntry.text !== message.text)) {
+            state.history.push({
+              role: "assistant",
+              text: message.text,
+              shark: message.shark || speechReplyShark
+            });
+          }
+          $("transcriptStatus").textContent = "";
+          renderTranscript(state?.history || []);
+        }
+        if (message.type === "error") showToast(message.message);
+        if (message.type === "ended") renderState(message.state);
+      };
+      simulator.onclose = () => {
+        if (simulatorSocket !== simulator) return;
+        phoneCall.handleServerMessage({
+          type: "error",
+          message: "Call connection lost. Refresh to reconnect."
+        });
+      };
+    }
+
+    async function createOrJoinRoom() {
+      const params = new URLSearchParams(location.search);
+      const requestedPin = params.get("pin");
+      const requestedRoomId = params.get("room_id");
+      const requestedFounderId = params.get("founder_id");
+      let data;
+      if (requestedRoomId && requestedFounderId) {
+        const response = await fetch(`/api/room/${encodeURIComponent(requestedRoomId)}?founder_id=${encodeURIComponent(requestedFounderId)}`);
+        if (!response.ok) throw new Error("This room link is invalid or no longer available.");
+        data = await response.json();
+        if (requestedPin && data.pin !== requestedPin) throw new Error("The room PIN does not match this call ID.");
+      } else if (params.has("pin")) {
+        if (!requestedPin || !/^\d{4}$/.test(requestedPin)) throw new Error("The room PIN in this URL must be four digits.");
+        const response = await fetch(`/api/room/by-pin/${encodeURIComponent(requestedPin)}`);
+        if (!response.ok) throw new Error("This Pitch Room could not be found.");
+        data = await response.json();
+      } else {
+        const response = await fetch("/api/room", { method: "POST" });
+        if (!response.ok) throw new Error("Could not create a Pitch Room");
+        data = await response.json();
+      }
+      pin = data.pin;
+      roomId = data.room_id;
+      founderId = data.founder_id;
+      state = data.state;
+      const roomUrl = new URLSearchParams({ pin, room_id: roomId, founder_id: founderId });
+      history.replaceState(null, "", `/?${roomUrl}`);
+      phoneCall.reset();
+      $("pinDisplay").textContent = pin;
+      renderState(state);
+      connectSockets();
+    }
+
+    function setLeaderboardOpen(open) {
+      const drawer = $("leaderboardDrawer");
+      drawer.classList.toggle("translate-x-full", !open);
+      $("leaderboardBackdrop").classList.toggle("hidden", !open);
+      drawer.setAttribute("aria-hidden", String(!open));
+      if (open) loadLeaderboard();
+    }
+
+    $("leaderboardToggle").addEventListener("click", () => setLeaderboardOpen(true));
+    $("leaderboardClose").addEventListener("click", () => setLeaderboardOpen(false));
+    $("leaderboardBackdrop").addEventListener("click", () => setLeaderboardOpen(false));
+    $("shareVerdict").addEventListener("click", async () => {
+      const pitchId = state?.verdict_card?.pitch_id;
+      if (!pitchId) {
+        showToast("This verdict does not have a shareable pitch ID.");
+        return;
+      }
+      const shareUrl = new URL(`/verdict/${encodeURIComponent(pitchId)}`, location.origin).toString();
+      await navigator.clipboard.writeText(shareUrl);
+      showToast("Shareable verdict link copied.");
+    });
+
+    $("newRoom").addEventListener("click", async () => {
+      if (dashboardSocket) dashboardSocket.close();
+      if (simulatorSocket) simulatorSocket.close();
+      phoneCall.cancel();
+      const response = await fetch("/api/room", { method: "POST" });
+      if (!response.ok) return showToast("Could not create a new room.");
+      const data = await response.json();
+      pin = data.pin;
+      roomId = data.room_id;
+      founderId = data.founder_id;
+      state = data.state;
+      phoneCall.reset();
+      partialReply = "";
+      liveReply = "";
+      replyStreaming = false;
+      suppressNextSpeech = false;
+      speechReplyBuffer = "";
+      window._seenAlerts = new Set();
+      $("verdictModal").classList.add("hidden");
+      const roomUrl = new URLSearchParams({ pin, room_id: roomId, founder_id: founderId });
+      history.replaceState(null, "", `/?${roomUrl}`);
+      renderState(state);
+      connectSockets();
+    });
+
+    $("copyPin").addEventListener("click", async () => {
+      await navigator.clipboard.writeText(pin);
+      showToast("Pitch Room PIN copied.");
+    });
+    $("closeVerdict").addEventListener("click", () => $("verdictModal").classList.add("hidden"));
+
+    const verdictRoute = location.pathname.match(/^\/verdict\/([^/]+)\/?$/);
+    const sharedVerdictId = verdictRoute
+      ? decodeURIComponent(verdictRoute[1])
+      : new URLSearchParams(location.search).get("verdict");
+    const startup = sharedVerdictId
+      ? loadSharedVerdict(sharedVerdictId)
+      : createOrJoinRoom();
+    startup.catch((error) => {
+      setConnection(false, "Could not connect");
+      showToast(error.message);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,607 @@
+import asyncio
+import copy
+import threading
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import main
+from brain.engine import EvalResult
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+
+def _evaluation(**overrides):
+    values = {
+        "deal_meter_delta": 0,
+        "valuation_delta": 0,
+        "clock_delta_seconds": 0,
+        "red_flag": None,
+        "green_flag": None,
+        "should_hang_up": False,
+        "deal_closed": False,
+        "startup_summary": "GlacierGrid cuts refrigeration costs for cold-storage operators.",
+        "verdict_note": "The founder supplied measurable operating metrics.",
+    }
+    values.update(overrides)
+    return EvalResult(**values)
+
+
+class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_room_and_founder_ids_bind_room_lookup(self):
+        room = main.Room("4821", main._new_state())
+        main.rooms[room.pin] = room
+        main.rooms_by_id[room.room_id] = room
+        try:
+            self.assertEqual(
+                main._room_for_binding(room.room_id, room.room_id, room.founder_id),
+                room,
+            )
+            self.assertEqual(
+                main._room_for_binding(room.pin, room.room_id, room.founder_id),
+                room,
+            )
+            self.assertIsNone(
+                main._room_for_binding(room.room_id, room.room_id, "wrong-founder")
+            )
+            self.assertIsNone(
+                main._room_for_binding(room.room_id, "wrong-room", room.founder_id)
+            )
+            self.assertEqual(room.state["room_id"], room.room_id)
+            self.assertEqual(room.state["founder_id"], room.founder_id)
+        finally:
+            main.rooms.pop(room.pin, None)
+            main.rooms_by_id.pop(room.room_id, None)
+
+    def test_room_creation_lookup_and_websocket_join_are_bound(self):
+        with TestClient(main.app) as client:
+            response = client.post("/api/room")
+            self.assertEqual(response.status_code, 200)
+            room = response.json()
+            self.assertEqual(room["state"]["clock_seconds"], 90)
+            self.assertEqual(room["state"]["clock_limit_seconds"], 90)
+
+            override_response = client.post("/api/room", json={"clock_seconds": 23})
+            self.assertEqual(override_response.status_code, 200)
+            override = override_response.json()
+            self.assertEqual(override["state"]["clock_seconds"], 23)
+            self.assertEqual(override["state"]["clock_limit_seconds"], 23)
+
+            lookup = client.get(
+                f"/api/room/{room['room_id']}",
+                params={"founder_id": room["founder_id"]},
+            )
+            self.assertEqual(lookup.status_code, 200)
+            self.assertEqual(lookup.json()["pin"], room["pin"])
+            denied = client.get(
+                f"/api/room/{room['room_id']}",
+                params={"founder_id": "not-the-founder"},
+            )
+            self.assertEqual(denied.status_code, 404)
+
+            main.memory_pitches["shared-verdict-test"] = {
+                "id": "shared-verdict-test",
+                "founder_id": room["founder_id"],
+                "room_id": room["room_id"],
+                "verdict": "FUNDED",
+            }
+            shared = client.get("/api/verdict/shared-verdict-test")
+            self.assertEqual(shared.status_code, 200)
+            self.assertNotIn("founder_id", shared.json())
+            main.memory_pitches.pop("shared-verdict-test", None)
+
+            binding = f"room_id={room['room_id']}&founder_id={room['founder_id']}"
+            with patch.object(main, "_start_clock", new=lambda _room: None):
+                with client.websocket_connect(f"/ws/sim/{room['room_id']}?{binding}") as socket:
+                    socket.send_json({
+                        "type": "join",
+                        "room_id": room["room_id"],
+                        "founder_id": room["founder_id"],
+                    })
+                    self.assertEqual(socket.receive_json()["type"], "joined")
+                    self.assertEqual(socket.receive_json()["type"], "state")
+
+                with client.websocket_connect(f"/ws/sim/{room['room_id']}?{binding}") as socket:
+                    socket.send_json({
+                        "type": "join",
+                        "room_id": room["room_id"],
+                        "founder_id": "not-the-founder",
+                    })
+                    self.assertEqual(socket.receive_json()["type"], "error")
+                    with self.assertRaises(WebSocketDisconnect):
+                        socket.receive_json()
+
+            for created in (room, override):
+                main.rooms.pop(created["pin"], None)
+                main.rooms_by_id.pop(created["room_id"], None)
+
+    def test_browser_simulator_runs_a_bound_turn_without_twilio(self):
+        async def fake_stream(*_args, **_kwargs):
+                yield "The unit economics look credible."
+
+        async def fake_evaluate(*_args, **_kwargs):
+                return _evaluation()
+
+        with TestClient(main.app) as client:
+                response = client.post("/api/room")
+                room = response.json()
+                binding = f"room_id={room['room_id']}&founder_id={room['founder_id']}"
+                with (
+                    patch.object(main, "stream_shark_reply", fake_stream),
+                    patch.object(main, "evaluate_turn", fake_evaluate),
+                    patch.object(main, "_start_clock", new=lambda _room: None),
+                ):
+                    with client.websocket_connect(f"/ws/sim/{room['room_id']}?{binding}") as socket:
+                        socket.send_json({
+                            "type": "join",
+                            "room_id": room["room_id"],
+                            "founder_id": room["founder_id"],
+                        })
+                        self.assertEqual(socket.receive_json()["type"], "joined")
+                        self.assertEqual(socket.receive_json()["type"], "state")
+                        socket.send_json({"type": "start"})
+                        self.assertEqual(socket.receive_json()["type"], "call_started")
+                        self.assertEqual(socket.receive_json()["type"], "state")
+                        socket.send_json({
+                            "type": "turn",
+                            "text": "We have 38 paying sites and $91,200 MRR.",
+                            "room_id": room["room_id"],
+                            "founder_id": room["founder_id"],
+                        })
+                        messages = []
+                        while not any(message["type"] == "assistant" for message in messages):
+                            messages.append(socket.receive_json())
+
+                self.assertTrue(any(message["type"] == "token" for message in messages))
+                assistant = next(message for message in messages if message["type"] == "assistant")
+                self.assertEqual(assistant["text"], "The unit economics look credible.")
+                main.rooms.pop(room["pin"], None)
+                main.rooms_by_id.pop(room["room_id"], None)
+
+    def test_browser_call_starts_server_clock_only_after_start_button_event(self):
+        with TestClient(main.app) as client:
+                response = client.post("/api/room")
+                room = response.json()
+                binding = f"room_id={room['room_id']}&founder_id={room['founder_id']}"
+                start_clock = unittest.mock.Mock()
+                finish_called = threading.Event()
+                finish_calls = []
+
+                async def finish(room_arg, reason):
+                    finish_calls.append((room_arg, reason))
+                    finish_called.set()
+
+                with (
+                    patch.object(main, "_start_clock", start_clock),
+                    patch.object(main, "_finish_room", finish),
+                    client.websocket_connect(f"/ws/sim/{room['room_id']}?{binding}") as socket,
+                ):
+                    socket.send_json({
+                        "type": "join",
+                        "room_id": room["room_id"],
+                        "founder_id": room["founder_id"],
+                    })
+                    self.assertEqual(socket.receive_json()["type"], "joined")
+                    self.assertEqual(socket.receive_json()["type"], "state")
+                    start_clock.assert_not_called()
+
+                    socket.send_json({"type": "start"})
+                    self.assertEqual(socket.receive_json()["type"], "call_started")
+                    self.assertEqual(socket.receive_json()["type"], "state")
+                    start_clock.assert_called_once_with(main.rooms[room["pin"]])
+
+                    socket.send_json({"type": "end_call"})
+                    self.assertTrue(finish_called.wait(timeout=2))
+                    self.assertEqual(
+                        finish_calls,
+                        [(main.rooms[room["pin"]], "founder_end")],
+                    )
+
+                main.rooms.pop(room["pin"], None)
+                main.rooms_by_id.pop(room["room_id"], None)
+
+    async def test_new_rooms_default_to_90_seconds_and_allow_test_overrides(self):
+        default_room = await main._create_room()
+        test_room = await main._create_room(clock_seconds=17)
+        try:
+            self.assertEqual(default_room.state["clock_seconds"], 90)
+            self.assertEqual(test_room.state["clock_seconds"], 17)
+        finally:
+            main.rooms.pop(default_room.pin, None)
+            main.rooms.pop(test_room.pin, None)
+            main.rooms_by_id.pop(default_room.room_id, None)
+            main.rooms_by_id.pop(test_room.room_id, None)
+
+
+class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_elena_takeover_uses_exact_conversation_relay_config(self):
+        room = main.Room("4021", main._new_state())
+        room.state["deal_meter"] = 74
+        relay_messages = []
+
+        async def fake_stream(*_args, **_kwargs):
+            yield "Let us talk about the offer."
+
+        async def fake_evaluate(*_args, **_kwargs):
+            return _evaluation(deal_meter_delta=1)
+
+        async def capture_relays(_room, message):
+            relay_messages.append(copy.deepcopy(message))
+
+        async def noop(*_args, **_kwargs):
+            return None
+
+        async def send_voice(*_args, **_kwargs):
+            return None
+
+        with (
+            patch.dict("os.environ", {"ELENA_VOICE_ID": "custom-elena-voice"}),
+            patch.object(main, "stream_shark_reply", fake_stream),
+            patch.object(main, "evaluate_turn", fake_evaluate),
+            patch.object(main, "_start_clock", new=lambda _room: None),
+            patch.object(main, "_broadcast_state", noop),
+            patch.object(main, "_send_simulators", noop),
+            patch.object(main, "_send_relays", capture_relays),
+            patch.object(main, "_broadcast", noop),
+        ):
+            await main._record_turn(room, "We have customers.", send_voice, None)
+
+        self.assertIn(
+            {
+                "type": "config",
+                "language": {
+                    "code": "en-US",
+                    "ttsProvider": "ElevenLabs",
+                    "voice": "custom-elena-voice",
+                },
+            },
+            relay_messages,
+        )
+
+    def test_twilio_direct_dialin_creates_room_and_pin_digit_rebinds_relay(self):
+        with TestClient(main.app) as client:
+            browser_room = client.post("/api/room").json()
+            original_pins = set(main.rooms)
+            with (
+                patch.object(main, "_start_clock", new=lambda _room: None),
+                client.websocket_connect("/ws/twilio") as socket,
+            ):
+                socket.send_json(
+                    {"type": "setup", "callSid": "CA123", "customParameters": {}}
+                )
+                direct_pin = (set(main.rooms) - original_pins).pop()
+                direct_room = main.rooms[direct_pin]
+                self.assertEqual(direct_room.state["status"], "live")
+                self.assertTrue(direct_room.state["call_started"])
+                self.assertEqual(
+                    list(direct_room.relay_call_sids.values()), ["CA123"]
+                )
+
+                for digit in browser_room["pin"]:
+                    socket.send_json({"type": "dtmf", "digit": digit})
+                self.assertNotIn(direct_pin, main.rooms)
+                self.assertEqual(
+                    len(main.rooms[browser_room["pin"]].relays), 1
+                )
+                self.assertEqual(
+                    list(main.rooms[browser_room["pin"]].relay_call_sids.values()),
+                    ["CA123"],
+                )
+
+            main.rooms.pop(browser_room["pin"], None)
+            main.rooms_by_id.pop(browser_room["room_id"], None)
+
+    def test_twilio_pin_digits_are_read_during_a_turn_and_transfer_its_state(self):
+        turn_started = threading.Event()
+        state_transferred = threading.Event()
+
+        async def fake_stream(*_args, **_kwargs):
+            turn_started.set()
+            await asyncio.sleep(0.2)
+            yield "The unit economics look credible."
+
+        async def fake_evaluate(*_args, **_kwargs):
+            await asyncio.sleep(0.2)
+            return _evaluation()
+
+        async def observe_state(room):
+            if room.state["history"] and room.state["history"][-1].get("role") == "assistant":
+                state_transferred.set()
+
+        with TestClient(main.app) as client:
+            browser_room = client.post("/api/room").json()
+            with (
+                patch.object(main, "_start_clock", new=lambda _room: None),
+                patch.object(main, "stream_shark_reply", fake_stream),
+                patch.object(main, "evaluate_turn", fake_evaluate),
+                patch.object(main, "_broadcast_state", observe_state),
+                patch.object(main, "_send_simulators", new_callable=AsyncMock),
+                patch.object(main, "_broadcast", new_callable=AsyncMock),
+                client.websocket_connect("/ws/twilio") as socket,
+            ):
+                socket.send_json({"type": "setup", "customParameters": {}})
+                socket.send_json({"type": "prompt", "voicePrompt": "Our revenue is growing."})
+                self.assertTrue(turn_started.wait(timeout=2))
+                for digit in browser_room["pin"]:
+                    socket.send_json({"type": "dtmf", "digit": digit})
+
+                self.assertTrue(state_transferred.wait(timeout=2))
+                state = main.rooms[browser_room["pin"]].state
+                self.assertEqual(state["history"][0]["text"], "Our revenue is growing.")
+                self.assertEqual(
+                    state["history"][-1]["text"],
+                    "The unit economics look credible.",
+                )
+
+            main.rooms.pop(browser_room["pin"], None)
+            main.rooms_by_id.pop(browser_room["room_id"], None)
+
+    def test_health_endpoint_runs_supabase_heartbeat_at_most_daily(self):
+        class Query:
+            calls = 0
+
+            def select(self, columns):
+                self.assert_columns = columns
+                return self
+
+            def limit(self, count):
+                self.assert_limit = count
+                return self
+
+            def execute(self):
+                self.calls += 1
+
+        query = Query()
+        client = type(
+            "Supabase",
+            (),
+            {"table": lambda _self, name: query if name == "pitches" else None},
+        )()
+        original_heartbeat = main.last_supabase_heartbeat
+        original_status = main.supabase_heartbeat_status
+        main.last_supabase_heartbeat = None
+        try:
+            with TestClient(main.app) as test_client, patch.object(
+                main, "_supabase_client", return_value=client
+            ):
+                self.assertEqual(
+                    test_client.get("/health").json(),
+                    {"status": "ok", "supabase": "ok"},
+                )
+                self.assertEqual(
+                    test_client.get("/health").json(),
+                    {"status": "ok", "supabase": "ok"},
+                )
+                self.assertEqual(query.calls, 1)
+                self.assertEqual(query.assert_columns, "id")
+                self.assertEqual(query.assert_limit, 1)
+        finally:
+            main.last_supabase_heartbeat = original_heartbeat
+            main.supabase_heartbeat_status = original_status
+
+    async def test_room_termination_sends_end_and_schedules_twilio_fallback(self):
+        room = main.Room("4022", main._new_state())
+        room.relay_call_sids[object()] = "CA-fallback"
+        relay_messages = []
+        scheduled = asyncio.Event()
+        scheduled_sids = []
+
+        async def capture_relays(_room, message):
+            relay_messages.append(copy.deepcopy(message))
+
+        async def force_hangup(call_sid):
+            scheduled_sids.append(call_sid)
+            scheduled.set()
+
+        async def noop(*_args, **_kwargs):
+            return None
+
+        with (
+            patch.object(main, "_send_relays", capture_relays),
+            patch.object(main, "_send_simulators", noop),
+            patch.object(main, "_broadcast_state", noop),
+            patch.object(main, "_broadcast", noop),
+            patch.object(main, "_store_pitch", new_callable=AsyncMock),
+            patch.object(main, "_force_hangup_after_delay", force_hangup),
+            patch("main.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            await main._finish_room(room, "timeout")
+            await asyncio.wait_for(scheduled.wait(), timeout=1)
+
+        self.assertIn({"type": "end"}, relay_messages)
+        self.assertEqual(scheduled_sids, ["CA-fallback"])
+
+    async def test_clock_loop_terminates_when_remaining_time_reaches_zero(self):
+        room = main.Room("5084", main._new_state(clock_seconds=1))
+        finish = AsyncMock()
+
+        async def noop(*_args, **_kwargs):
+            return None
+
+        with (
+            patch("main.asyncio.sleep", new_callable=AsyncMock),
+            patch.object(main, "_broadcast_state", noop),
+            patch.object(main, "_finish_room", finish),
+        ):
+            await main._clock_loop(room)
+
+        self.assertEqual(room.state["clock_seconds"], 0)
+        finish.assert_awaited_once_with(room, "timeout")
+
+    async def test_server_end_cancels_active_reply_and_evaluator(self):
+        room = main.Room("5083", main._new_state())
+        cancelled = {"reply": False, "evaluation": False}
+        never = asyncio.Event()
+        reply_started = asyncio.Event()
+        evaluation_started = asyncio.Event()
+
+        async def fake_stream(*_args, **_kwargs):
+            try:
+                reply_started.set()
+                await never.wait()
+                yield "This should never be spoken."
+            finally:
+                cancelled["reply"] = True
+
+        async def fake_evaluate(*_args, **_kwargs):
+            try:
+                evaluation_started.set()
+                await never.wait()
+                return _evaluation()
+            finally:
+                cancelled["evaluation"] = True
+
+        async def noop(*_args, **_kwargs):
+            return None
+
+        with (
+            patch.object(main, "stream_shark_reply", fake_stream),
+            patch.object(main, "evaluate_turn", fake_evaluate),
+            patch.object(main, "_start_clock", new=lambda _room: None),
+            patch.object(main, "_broadcast_state", noop),
+        ):
+            turn = asyncio.create_task(main._record_turn(room, "Pitch.", noop, None))
+            await asyncio.gather(reply_started.wait(), evaluation_started.wait())
+            room.state["ended"] = True
+            room.end_event.set()
+            await turn
+
+        self.assertEqual(cancelled, {"reply": True, "evaluation": True})
+
+    async def test_exact_interrupted_shark_line_is_forwarded_to_generation(self):
+        room = main.Room("5082", main._new_state())
+        interrupted = "The offer is one million dollars. Will you sign?"
+        captured = {}
+        spoken = []
+
+        async def fake_stream(*_args, **kwargs):
+            captured.update(kwargs)
+            yield "The offer is still on the table."
+
+        async def fake_evaluate(*_args, **_kwargs):
+            return _evaluation()
+
+        async def send_voice(token, last):
+            spoken.append((token, last))
+
+        async def noop(*_args, **_kwargs):
+            return None
+
+        with (
+            patch.object(main, "stream_shark_reply", fake_stream),
+            patch.object(main, "evaluate_turn", fake_evaluate),
+            patch.object(main, "_start_clock", new=lambda _room: None),
+            patch.object(main, "_broadcast_state", noop),
+            patch.object(main, "_send_simulators", noop),
+            patch.object(main, "_send_relays", noop),
+            patch.object(main, "_broadcast", noop),
+        ):
+            await main._record_turn(room, "I need a better offer.", send_voice, interrupted)
+
+        self.assertEqual(captured["interrupted_utterance"], interrupted)
+        self.assertEqual("".join(token for token, _ in spoken), "The offer is still on the table.")
+        self.assertTrue(spoken[-1][1])
+        self.assertEqual(sum(last for _, last in spoken), 1)
+
+    async def test_end_call_and_verdict_are_idempotent_for_each_terminal_reason(self):
+        cases = {
+            "timeout": {"clock_seconds": 0},
+            "meter_zero": {"deal_meter": 0},
+            "deal_closed": {
+                "deal_meter": 85,
+                "active_shark": 2,
+                "deal_closed": True,
+            },
+        }
+        for reason, updates in cases.items():
+            with self.subTest(reason=reason):
+                room = main.Room("7341", main._new_state())
+                room.state.update(updates)
+                events = []
+
+                async def capture_simulators(_room, message):
+                    events.append(copy.deepcopy(message))
+
+                async def noop(*_args, **_kwargs):
+                    return None
+
+                with (
+                    patch.object(main, "_send_simulators", capture_simulators),
+                    patch.object(main, "_broadcast_state", noop),
+                    patch.object(main, "_broadcast", noop),
+                    patch.object(main, "_send_relays", noop),
+                    patch.object(main, "_store_pitch", new_callable=AsyncMock) as store,
+                    patch("main.asyncio.sleep", new_callable=AsyncMock),
+                ):
+                    await main._finish_room(room, reason)
+                    await main._finish_room(room, reason)
+
+                ended_events = [event for event in events if event["type"] == "call_ended"]
+                self.assertEqual(len(ended_events), 1)
+                self.assertEqual(ended_events[0]["reason"], reason)
+                self.assertEqual(ended_events[0]["room_id"], room.room_id)
+                self.assertEqual(ended_events[0]["founder_id"], room.founder_id)
+                store.assert_awaited_once()
+                self.assertTrue(room.state["ended"])
+                self.assertTrue(room.end_event.is_set())
+                self.assertEqual(room.state["end_reason"], reason)
+                self.assertEqual(room.state["verdict_card"]["room_id"], room.room_id)
+                self.assertEqual(room.state["verdict_card"]["founder_id"], room.founder_id)
+                if reason == "deal_closed":
+                    self.assertEqual(room.state["verdict_card"]["type"], "term_sheet")
+                if reason == "meter_zero":
+                    self.assertEqual(room.state["verdict_card"]["type"], "rejection")
+
+    async def test_turn_scoring_triggers_timeout_meter_zero_and_deal_close(self):
+        cases = {
+            "timeout": {
+                "state": {"clock_seconds": 1},
+                "evaluation": {"clock_delta_seconds": -1},
+                "reason": "timeout",
+            },
+            "meter_zero": {
+                "state": {"deal_meter": 10},
+                "evaluation": {"deal_meter_delta": -25},
+                "reason": "meter_zero",
+            },
+            "deal_closed": {
+                "state": {
+                    "active_shark": 2,
+                    "elena_offer_made": True,
+                    "deal_meter": 80,
+                },
+                "evaluation": {"deal_closed": True},
+                "reason": "deal_closed",
+            },
+        }
+        for name, case in cases.items():
+            with self.subTest(reason=name):
+                room = main.Room("6912", main._new_state())
+                room.state.update(case["state"])
+                finish = AsyncMock()
+
+                async def fake_stream(*_args, **_kwargs):
+                    yield "Normal response should not be sent."
+
+                async def fake_evaluate(*_args, **_kwargs):
+                    return _evaluation(**case["evaluation"])
+
+                async def noop(*_args, **_kwargs):
+                    return None
+
+                with (
+                    patch.object(main, "stream_shark_reply", fake_stream),
+                    patch.object(main, "evaluate_turn", fake_evaluate),
+                    patch.object(main, "_start_clock", new=lambda _room: None),
+                    patch.object(main, "_broadcast_state", noop),
+                    patch.object(main, "_send_simulators", noop),
+                    patch.object(main, "_send_relays", noop),
+                    patch.object(main, "_broadcast", noop),
+                    patch.object(main, "_finish_room", finish),
+                ):
+                    await main._record_turn(room, "Close this pitch.", noop, None)
+
+                finish.assert_awaited_once_with(room, case["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()

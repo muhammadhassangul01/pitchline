@@ -1,0 +1,1281 @@
+import asyncio
+import copy
+import logging
+import os
+import re
+import secrets
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from difflib import SequenceMatcher
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+from uuid import uuid4
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from supabase import Client, create_client
+
+from brain.engine import (
+    EvalResult,
+    align_offer_valuation,
+    evaluate_turn,
+    guard_voice_reply,
+    spoken_reply_chunks,
+    stream_shark_reply,
+)
+
+load_dotenv()
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("pitchline")
+
+BASE_DIR = Path(__file__).resolve().parent
+INDEX_FILE = BASE_DIR / "static" / "index.html"
+MAX_TURN_LENGTH = 2_000
+_SUMMARY_OUTCOME = re.compile(
+    r"\s*,?\s*(?:and\s+)?(?:successfully\s+)?"
+    r"(?:(?:the\s+)?founder\s+)?(?:officially\s+)?"
+    r"(?:accepted\s+(?:(?:Elena|the investor)'s\s+|the\s+)?(?:offer|deal|investment)|"
+    r"closed\s+(?:a|the)\s+deal(?:\s+with\s+\w+)?|"
+    r"(?:received|secured)\s+(?:funding|an investment)|"
+    r"(?:was|were)\s+(?:funded|rejected)|"
+    r"(?:investors|Elena)\s+(?:declined|rejected)\b.*)"
+    r"(?:[.!?].*)?$",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class Room:
+    pin: str
+    state: dict[str, Any]
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    dashboards: set[WebSocket] = field(default_factory=set)
+    relays: set[WebSocket] = field(default_factory=set)
+    simulators: set[WebSocket] = field(default_factory=set)
+    socket_send_locks: dict[WebSocket, asyncio.Lock] = field(default_factory=dict)
+    relay_call_sids: dict[WebSocket, str] = field(default_factory=dict)
+    clock_task: asyncio.Task | None = None
+    end_event: asyncio.Event = field(default_factory=asyncio.Event)
+    room_id: str = field(default_factory=lambda: str(uuid4()))
+    founder_id: str = field(default_factory=lambda: str(uuid4()))
+
+    def __post_init__(self) -> None:
+        self.state.setdefault("room_id", self.room_id)
+        self.state.setdefault("founder_id", self.founder_id)
+        self.state.setdefault(
+            "ended",
+            self.state.get("status") in {"closing", "ended"},
+        )
+        self.state.setdefault("end_reason", None)
+        self.state.setdefault(
+            "clock_limit_seconds",
+            self.state.get("clock_seconds", 90),
+        )
+        self.state.setdefault("call_started", self.state.get("status") != "waiting")
+
+
+class RoomCreate(BaseModel):
+    clock_seconds: int = Field(default=90, ge=1, le=120)
+
+
+rooms: dict[str, Room] = {}
+rooms_by_id: dict[str, Room] = {}
+rooms_lock = asyncio.Lock()
+memory_pitches: dict[str, dict[str, Any]] = {}
+pitches_lock = asyncio.Lock()
+supabase_heartbeat_lock = asyncio.Lock()
+last_supabase_heartbeat: float | None = None
+supabase_heartbeat_status = "unknown"
+SUPABASE_HEARTBEAT_INTERVAL_SECONDS = 24 * 60 * 60
+TWILIO_HANGUP_DELAY_SECONDS = 105
+app = FastAPI(title="PitchLine")
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+
+
+@lru_cache(maxsize=1)
+def _supabase_client() -> Client | None:
+    url = os.getenv("SUPABASE_URL")
+    key = os.getenv("SUPABASE_KEY")
+    if not url or not key:
+        return None
+    return create_client(url, key)
+
+
+async def _store_pitch(pitch: dict[str, Any]) -> None:
+    async with pitches_lock:
+        memory_pitches[pitch["id"]] = copy.deepcopy(pitch)
+    try:
+        client = await asyncio.to_thread(_supabase_client)
+        if client is None:
+            logger.warning(
+                "Supabase is not configured; pitch %s is available in memory only",
+                pitch["id"],
+            )
+            return
+        await asyncio.to_thread(
+            lambda: client.table("pitches").insert(pitch).execute()
+        )
+    except Exception:
+        logger.exception(
+            "Could not persist pitch %s to Supabase; retaining the in-memory copy",
+            pitch["id"],
+        )
+
+
+async def _force_hangup_after_delay(call_sid: str) -> None:
+    await asyncio.sleep(TWILIO_HANGUP_DELAY_SECONDS)
+    account_sid = os.getenv("TWILIO_ACCOUNT_SID")
+    auth_token = os.getenv("TWILIO_AUTH_TOKEN")
+    if not account_sid or not auth_token:
+        return
+    try:
+        from twilio.rest import Client as TwilioClient
+
+        client = TwilioClient(account_sid, auth_token)
+        await asyncio.to_thread(
+            lambda: client.calls(call_sid).update(status="completed")
+        )
+    except Exception:
+        logger.exception("Could not force-hangup Twilio call %s", call_sid)
+
+
+async def _load_leaderboard() -> list[dict[str, Any]]:
+    rows: dict[str, dict[str, Any]] = {}
+    try:
+        client = await asyncio.to_thread(_supabase_client)
+        if client is not None:
+            result = await asyncio.to_thread(
+                lambda: client.table("pitches")
+                .select(
+                    "id,pin,startup_summary,valuation,deal_meter,verdict,"
+                    "red_flags,green_flags,active_shark,created_at"
+                )
+                .eq("verdict", "FUNDED")
+                .order("valuation", desc=True)
+                .limit(10)
+                .execute()
+            )
+            rows.update({row["id"]: row for row in (result.data or [])})
+    except Exception:
+        logger.exception("Could not load the Supabase leaderboard; using memory fallback")
+    async with pitches_lock:
+        rows.update(
+            {
+                pitch_id: copy.deepcopy(pitch)
+                for pitch_id, pitch in memory_pitches.items()
+                if pitch["verdict"] == "FUNDED"
+            }
+        )
+    return sorted(
+        rows.values(),
+        key=lambda pitch: pitch.get("valuation", 0),
+        reverse=True,
+    )[:10]
+
+
+async def _load_pitch(pitch_id: str) -> dict[str, Any] | None:
+    async with pitches_lock:
+        pitch = memory_pitches.get(pitch_id)
+        if pitch is not None:
+            return copy.deepcopy(pitch)
+    try:
+        client = await asyncio.to_thread(_supabase_client)
+        if client is None:
+            return None
+        result = await asyncio.to_thread(
+            lambda: client.table("pitches")
+            .select("*")
+            .eq("id", pitch_id)
+            .limit(1)
+            .execute()
+        )
+        return result.data[0] if result.data else None
+    except Exception:
+        logger.exception("Could not load pitch %s from Supabase", pitch_id)
+        return None
+
+
+def _new_state(clock_seconds: int = 90) -> dict[str, Any]:
+    return {
+        "deal_meter": 40,
+        "valuation": 500_000,
+        "clock_seconds": clock_seconds,
+        "clock_limit_seconds": clock_seconds,
+        "active_shark": 1,
+        "history": [],
+        "red_flags": [],
+        "green_flags": [],
+        "status": "waiting",
+        "verdict_card": None,
+        "alerts": [],
+        "caller_memory": None,
+        "startup_summary": None,
+        "deal_closed": False,
+        "elena_offer_made": False,
+        "takeover_logged": False,
+        "ended": False,
+        "end_reason": None,
+        "call_started": False,
+    }
+
+
+def _snapshot(room: Room) -> dict[str, Any]:
+    return copy.deepcopy(room.state)
+
+
+async def _create_room(clock_seconds: int = 90) -> Room:
+    async with rooms_lock:
+        while True:
+            pin = f"{secrets.randbelow(10_000):04d}"
+            if pin not in rooms:
+                room = Room(pin=pin, state=_new_state(clock_seconds))
+                rooms[pin] = room
+                rooms_by_id[room.room_id] = room
+                return room
+
+
+def _room_for(room_ref: str) -> Room | None:
+    return rooms.get(room_ref) or rooms_by_id.get(room_ref)
+
+
+def _room_for_binding(
+    room_ref: str,
+    room_id: str | None,
+    founder_id: str | None,
+) -> Room | None:
+    if not room_id or not founder_id:
+        return None
+    room = rooms_by_id.get(room_id)
+    if room is None or room_ref not in {room.pin, room.room_id}:
+        return None
+    if not secrets.compare_digest(room.founder_id, founder_id):
+        return None
+    return room
+
+
+def _room_document(room: Room) -> dict[str, Any]:
+    return {
+        "pin": room.pin,
+        "room_id": room.room_id,
+        "founder_id": room.founder_id,
+        "state": _snapshot(room),
+    }
+
+
+def _termination_reason(state: dict[str, Any]) -> str | None:
+    if state.get("deal_closed"):
+        return "deal_closed"
+    if state.get("clock_seconds", 0) <= 0:
+        return "timeout"
+    if state.get("deal_meter", 0) <= 0:
+        return "meter_zero"
+    return None
+
+
+async def _send_socket_json(
+    room: Room,
+    socket: WebSocket,
+    message: dict[str, Any],
+) -> None:
+    send_lock = room.socket_send_locks.setdefault(socket, asyncio.Lock())
+    async with send_lock:
+        await socket.send_json(message)
+
+
+async def _broadcast(room: Room, event: dict[str, Any]) -> None:
+    disconnected: list[WebSocket] = []
+    for socket in list(room.dashboards):
+        try:
+            await _send_socket_json(room, socket, event)
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            disconnected.append(socket)
+    for socket in disconnected:
+        room.dashboards.discard(socket)
+        room.socket_send_locks.pop(socket, None)
+
+
+async def _broadcast_state(room: Room) -> None:
+    event = {"type": "state", "state": _snapshot(room)}
+    await _broadcast(room, event)
+    await _send_simulators(room, event)
+
+
+async def _notify(room: Room, message: str, level: str = "info") -> None:
+    async with room.lock:
+        room.state["alerts"].append({"message": message, "level": level})
+        room.state["alerts"] = room.state["alerts"][-30:]
+    await _broadcast_state(room)
+    await _broadcast(room, {"type": "alert", "message": message, "level": level})
+
+
+async def _send_relays(room: Room, message: dict[str, Any]) -> None:
+    disconnected: list[WebSocket] = []
+    for socket in list(room.relays):
+        try:
+            await _send_socket_json(room, socket, message)
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            disconnected.append(socket)
+    for socket in disconnected:
+        room.relays.discard(socket)
+        room.socket_send_locks.pop(socket, None)
+
+
+async def _send_simulators(room: Room, message: dict[str, Any]) -> None:
+    disconnected: list[WebSocket] = []
+    for socket in list(room.simulators):
+        try:
+            await _send_socket_json(room, socket, message)
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            disconnected.append(socket)
+    for socket in disconnected:
+        room.simulators.discard(socket)
+        room.socket_send_locks.pop(socket, None)
+
+
+def _build_verdict(room: Room, pitch_id: str) -> dict[str, Any]:
+    state = room.state
+    funded = state["deal_meter"] >= 65
+    founder_summary = next(
+        (
+            item["text"]
+            for item in reversed(state["history"])
+            if item.get("role") == "user"
+        ),
+        "Founder presented a pitch without a summary.",
+    )
+    summary = _clean_startup_summary(state.get("startup_summary") or founder_summary)
+    summary = summary.rstrip(".!?")
+    if state["deal_closed"]:
+        summary = f"{summary}. The founder accepted Elena's offer."
+    elif funded:
+        summary = f"{summary}. The pitch was funded."
+    else:
+        summary = f"{summary}. Investors declined to fund the pitch."
+    if funded:
+        return {
+            "type": "term_sheet",
+            "title": "Term Sheet",
+            "outcome": "FUNDED",
+            "pitch_id": pitch_id,
+            "room_id": room.room_id,
+            "founder_id": room.founder_id,
+            "valuation": state["valuation"],
+            "deal_meter": state["deal_meter"],
+            "summary": summary,
+            "terms": [
+                "Subject to diligence",
+                "One board seat, non-negotiable",
+                "Close before the next founder demo day",
+            ],
+        }
+    return {
+        "type": "rejection",
+        "title": "Brutal Rejection Scorecard",
+        "outcome": "NOT FUNDED",
+        "pitch_id": pitch_id,
+        "room_id": room.room_id,
+        "founder_id": room.founder_id,
+        "valuation": state["valuation"],
+        "deal_meter": state["deal_meter"],
+        "summary": summary,
+        "red_flags": list(state["red_flags"]),
+        "roast": (
+            state["alerts"][-1]["message"]
+            if state["alerts"]
+            else "The numbers did not make the case. Come back with customers, not adjectives."
+        ),
+    }
+
+
+def _clean_summary(summary: str) -> str:
+    sentence = " ".join(summary.split())
+    first_sentence = re.match(r".*?[.!?](?:\s|$)", sentence)
+    if first_sentence:
+        return first_sentence.group(0).strip()
+    return f"{sentence.rstrip('.!?')}." if sentence else "Founder presented a pitch without a summary."
+
+
+def _clean_startup_summary(summary: str) -> str:
+    summary = _clean_summary(summary)
+    summary = _SUMMARY_OUTCOME.sub("", summary).strip(" ,;:.!?")
+    if not summary:
+        return "Founder presented a pitch without a summary."
+    return summary if summary.endswith((".", "!", "?")) else f"{summary}."
+
+
+def _append_unique_flag(state: dict[str, Any], category: str, flag: str | None) -> None:
+    if not flag or state["status"] in {"closing", "ended"}:
+        return
+    normalized = " ".join(re.sub(r"[^a-z0-9]+", " ", flag.casefold()).split())
+    existing_flags = state["red_flags"] + state["green_flags"]
+    for existing in existing_flags:
+        existing_normalized = " ".join(
+            re.sub(r"[^a-z0-9]+", " ", existing.casefold()).split()
+        )
+        if (
+            normalized == existing_normalized
+            or SequenceMatcher(None, normalized, existing_normalized).ratio() >= 0.82
+        ):
+            return
+    state[category].append(flag)
+    state[category] = state[category][-20:]
+
+
+async def _finish_room(room: Room, reason: str) -> None:
+    end_messages = {
+        "timeout": "The pitch clock expired.",
+        "meter_zero": "The Deal Meter hit zero.",
+        "deal_closed": "Elena closed the deal.",
+        "investor_hangup": "The investor ended the call.",
+        "founder_end": "The founder ended the call.",
+    }
+    if reason not in end_messages:
+        raise ValueError(f"Unknown call termination reason: {reason}")
+    async with room.lock:
+        if room.state["ended"]:
+            return
+        pitch_id = str(uuid4())
+        active_shark = room.state["active_shark"]
+        funded = room.state["deal_meter"] >= 65
+        if room.state["deal_closed"]:
+            closing_line = "Done. Check your screen right now—your Term Sheet is live."
+        elif funded:
+            closing_line = "You've got a deal. Check your screen—I just sent over the term sheet."
+        else:
+            closing_line = "Actually, forget it—I'm out. Don't call back until you know your numbers."
+        room.state["ended"] = True
+        room.state["end_reason"] = reason
+        room.state["status"] = "closing"
+        room.end_event.set()
+        room.state["verdict_card"] = None
+        room.state["history"].append(
+            {"role": "assistant", "text": closing_line, "shark": active_shark}
+        )
+        verdict_card = _build_verdict(room, pitch_id)
+        room.state["alerts"].append(
+            {"message": end_messages[reason], "level": "warning"}
+        )
+        room.state["alerts"] = room.state["alerts"][-30:]
+        pitch = {
+            "id": pitch_id,
+            "pin": room.pin,
+            "room_id": room.room_id,
+            "founder_id": room.founder_id,
+            "startup_summary": verdict_card["summary"],
+            "valuation": room.state["valuation"],
+            "deal_meter": room.state["deal_meter"],
+            "verdict": verdict_card["outcome"],
+            "red_flags": list(room.state["red_flags"]),
+            "green_flags": list(room.state["green_flags"]),
+            "active_shark": active_shark,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    for call_sid in set(room.relay_call_sids.values()):
+        asyncio.create_task(_force_hangup_after_delay(call_sid))
+
+    await _send_simulators(
+        room,
+        {
+            "type": "call_ending",
+            "reason": reason,
+            "room_id": room.room_id,
+            "founder_id": room.founder_id,
+        },
+    )
+    await _broadcast_state(room)
+    await _send_relays(
+        room,
+        {"type": "text", "token": closing_line, "last": True},
+    )
+    await _send_simulators(
+        room,
+        {
+            "type": "token",
+            "token": closing_line,
+            "last": True,
+            "shark": active_shark,
+            "closing": True,
+            "room_id": room.room_id,
+            "founder_id": room.founder_id,
+        },
+    )
+    persist_task = asyncio.create_task(_store_pitch(pitch))
+    await asyncio.sleep(max(2.0, min(10.0, len(closing_line.split()) / 2.0)))
+    await persist_task
+    async with room.lock:
+        if room.state["status"] != "closing":
+            return
+        room.state["status"] = "ended"
+        room.state["verdict_card"] = verdict_card
+        snapshot = _snapshot(room)
+    await _broadcast(room, {"type": "state", "state": snapshot})
+    await _send_simulators(room, {"type": "state", "state": snapshot})
+    await _send_relays(room, {"type": "end"})
+    await _send_simulators(
+        room,
+        {"type": "ended", "state": snapshot, "reason": reason},
+    )
+    await _send_simulators(
+        room,
+        {
+            "type": "call_ended",
+            "reason": reason,
+            "room_id": room.room_id,
+            "founder_id": room.founder_id,
+        },
+    )
+
+
+async def _clock_loop(room: Room) -> None:
+    while True:
+        await asyncio.sleep(1)
+        async with room.lock:
+            if room.state["ended"]:
+                return
+            room.state["clock_seconds"] = max(0, room.state["clock_seconds"] - 1)
+            seconds_left = room.state["clock_seconds"]
+        await _broadcast_state(room)
+        if seconds_left <= 0:
+            await _finish_room(room, "timeout")
+            return
+
+
+def _start_clock(room: Room) -> None:
+    if room.clock_task is None or room.clock_task.done():
+        room.clock_task = asyncio.create_task(_clock_loop(room))
+
+
+async def _record_turn(
+    room: Room,
+    user_text: str,
+    send_voice: Callable[[str, bool], Awaitable[None]],
+    interrupted_utterance: str | None,
+) -> None:
+    async with room.lock:
+        if room.state["ended"]:
+            return
+        initial_end_reason = _termination_reason(room.state)
+        if initial_end_reason is None:
+            room.state["status"] = "live"
+            room.state["history"].append({"role": "user", "text": user_text})
+            history = copy.deepcopy(room.state["history"])
+            active_shark = room.state["active_shark"]
+            caller_memory = room.state.get("caller_memory")
+            valuation = room.state["valuation"]
+            deal_meter = room.state["deal_meter"]
+            clock_seconds = room.state["clock_seconds"]
+            elena_offer_made = room.state["elena_offer_made"]
+    if initial_end_reason:
+        await _finish_room(room, initial_end_reason)
+        return
+    _start_clock(room)
+    await _broadcast_state(room)
+
+    async def send_if_open(token: str, last: bool) -> bool:
+        async with room.lock:
+            if room.state["ended"]:
+                return False
+            await send_voice(token, last)
+            return True
+
+    async def stream_reply() -> str:
+        parts: list[str] = []
+        async for token in stream_shark_reply(
+            history,
+            user_text,
+            active_shark=active_shark,
+            interrupted_utterance=interrupted_utterance,
+            caller_memory=caller_memory,
+            valuation=valuation,
+            deal_meter=deal_meter,
+            clock_seconds=clock_seconds,
+        ):
+            parts.append(token)
+        return guard_voice_reply("".join(parts))
+
+    reply_task = asyncio.create_task(stream_reply())
+    evaluation_task = asyncio.create_task(
+        evaluate_turn(
+            history,
+            user_text,
+            caller_memory=caller_memory,
+            active_shark=active_shark,
+            elena_offer_made=elena_offer_made,
+        )
+    )
+    end_watch_task = asyncio.create_task(room.end_event.wait())
+    await asyncio.wait(
+        {reply_task, evaluation_task, end_watch_task},
+        return_when=asyncio.FIRST_COMPLETED,
+    )
+    if end_watch_task.done() and room.state["ended"]:
+        reply_task.cancel()
+        evaluation_task.cancel()
+        await asyncio.gather(reply_task, evaluation_task, return_exceptions=True)
+        return
+    end_watch_task.cancel()
+    await asyncio.gather(end_watch_task, return_exceptions=True)
+    immediate_deal_close = (
+        evaluation_task.done()
+        and not evaluation_task.cancelled()
+        and evaluation_task.exception() is None
+        and active_shark == 2
+        and elena_offer_made
+        and evaluation_task.result().deal_closed
+    )
+    if immediate_deal_close:
+        reply_task.cancel()
+        await asyncio.gather(reply_task, return_exceptions=True)
+        reply_result: str | BaseException = ""
+        evaluation_result: EvalResult | BaseException = evaluation_task.result()
+    else:
+        reply_result, evaluation_result = await asyncio.gather(
+            reply_task,
+            evaluation_task,
+            return_exceptions=True,
+        )
+
+    reply = ""
+    if isinstance(reply_result, BaseException):
+        logger.error(
+            "Shark response failed for room %s",
+            room.pin,
+            exc_info=(
+                type(reply_result),
+                reply_result,
+                reply_result.__traceback__,
+            ),
+        )
+        await _notify(room, "Voice generation failed; the caller was told to retry.", "error")
+        try:
+            await send_if_open(
+                "I'm having trouble with the line. Please try that again.",
+                True,
+            )
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            pass
+    else:
+        reply = reply_result
+
+    if isinstance(evaluation_result, BaseException):
+        logger.error(
+            "Pitch evaluation failed for room %s",
+            room.pin,
+            exc_info=(
+                type(evaluation_result),
+                evaluation_result,
+                evaluation_result.__traceback__,
+            ),
+        )
+        await _notify(room, "Pitch scoring is temporarily unavailable.", "error")
+        should_end = False
+        takeover = False
+    else:
+        end_reason: str | None = None
+        async with room.lock:
+            if not room.state["ended"]:
+                result: EvalResult = evaluation_result
+                room.state["startup_summary"] = _clean_startup_summary(
+                    result.startup_summary
+                )
+                deal_closed = (
+                    result.deal_closed
+                    and active_shark == 2
+                    and elena_offer_made
+                    and room.state["elena_offer_made"]
+                )
+                if deal_closed:
+                    room.state["deal_closed"] = True
+                room.state["deal_meter"] = max(
+                    0,
+                    min(100, room.state["deal_meter"] + result.deal_meter_delta),
+                )
+                if deal_closed:
+                    room.state["deal_meter"] = max(65, room.state["deal_meter"])
+                room.state["valuation"] = max(
+                    0,
+                    room.state["valuation"] + result.valuation_delta,
+                )
+                room.state["clock_seconds"] = max(
+                    0,
+                    min(
+                        room.state["clock_limit_seconds"],
+                        room.state["clock_seconds"] + result.clock_delta_seconds,
+                    ),
+                )
+                if not deal_closed:
+                    _append_unique_flag(room.state, "red_flags", result.red_flag)
+                    _append_unique_flag(room.state, "green_flags", result.green_flag)
+                if result.verdict_note:
+                    room.state["alerts"].append(
+                        {"message": result.verdict_note, "level": "info"}
+                    )
+                    room.state["alerts"] = room.state["alerts"][-30:]
+                takeover = False
+                if room.state["deal_meter"] >= 75:
+                    if room.state["active_shark"] == 1:
+                        room.state["active_shark"] = 2
+                    if (
+                        room.state["active_shark"] == 2
+                        and not room.state["takeover_logged"]
+                    ):
+                        room.state["takeover_logged"] = True
+                        takeover = True
+                        room.state["alerts"].append(
+                            {
+                                "message": "Two-Shark Bidding War: Elena Rostova hijacked the call.",
+                                "level": "takeover",
+                            }
+                        )
+                should_end = (
+                    deal_closed
+                    or room.state["clock_seconds"] <= 0
+                    or room.state["deal_meter"] <= 0
+                    or result.should_hang_up
+                )
+                if deal_closed:
+                    end_reason = "deal_closed"
+                elif room.state["clock_seconds"] <= 0:
+                    end_reason = "timeout"
+                elif room.state["deal_meter"] <= 0:
+                    end_reason = "meter_zero"
+                elif result.should_hang_up:
+                    end_reason = "investor_hangup"
+            else:
+                should_end = False
+                takeover = False
+
+    if not should_end and reply:
+        async with room.lock:
+            if room.state["status"] not in {"closing", "ended"}:
+                reply = align_offer_valuation(reply, room.state["valuation"])
+                reply = guard_voice_reply(reply)
+            else:
+                reply = ""
+    await _broadcast_state(room)
+
+    if takeover:
+        await _send_relays(
+            room,
+            {
+                "type": "config",
+                "language": {
+                    "code": "en-US",
+                    "ttsProvider": "ElevenLabs",
+                    "voice": os.getenv("ELENA_VOICE_ID", "EXAVQu4vr4xnSDxMaL"),
+                },
+            },
+        )
+        await _broadcast(
+            room,
+            {
+                "type": "alert",
+                "level": "takeover",
+                "message": "Two-Shark Bidding War: Elena Rostova has taken over.",
+            },
+        )
+
+    if should_end:
+        await _finish_room(room, end_reason or "investor_hangup")
+        return
+
+    if reply:
+        chunks = spoken_reply_chunks(reply)
+        delivered = True
+        for index, chunk in enumerate(chunks):
+            if not await send_if_open(chunk, index == len(chunks) - 1):
+                delivered = False
+                break
+        if delivered:
+            recorded = False
+            async with room.lock:
+                if room.state["status"] not in {"closing", "ended"}:
+                    room.state["history"].append(
+                        {"role": "assistant", "text": reply, "shark": active_shark}
+                    )
+                    if active_shark == 2:
+                        room.state["elena_offer_made"] = True
+                    recorded = True
+            if recorded:
+                await _broadcast_state(room)
+                await _send_simulators(
+                    room,
+                    {"type": "assistant", "text": reply, "shark": active_shark},
+                )
+
+
+async def _pair_relay(websocket: WebSocket, room: Room) -> None:
+    room.relays.add(websocket)
+    async with room.lock:
+        if room.state["status"] == "waiting":
+            room.state["status"] = "live"
+        room.state["call_started"] = True
+    _start_clock(room)
+    await _broadcast_state(room)
+    await _broadcast(
+        room,
+        {"type": "alert", "level": "info", "message": "A caller joined this Pitch Room."},
+    )
+
+
+@app.get("/")
+async def home() -> FileResponse:
+    return FileResponse(INDEX_FILE)
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    global last_supabase_heartbeat, supabase_heartbeat_status
+
+    supabase_status = "not_configured"
+    try:
+        client = await asyncio.to_thread(_supabase_client)
+        if client is not None:
+            async with supabase_heartbeat_lock:
+                now = time.monotonic()
+                if (
+                    last_supabase_heartbeat is None
+                    or now - last_supabase_heartbeat
+                    >= SUPABASE_HEARTBEAT_INTERVAL_SECONDS
+                ):
+                    last_supabase_heartbeat = now
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.to_thread(
+                                lambda: client.table("pitches")
+                                .select("id")
+                                .limit(1)
+                                .execute()
+                            ),
+                            timeout=5,
+                        )
+                        supabase_heartbeat_status = "ok"
+                    except Exception:
+                        supabase_heartbeat_status = "error"
+                        logger.exception("Supabase health heartbeat failed")
+                supabase_status = supabase_heartbeat_status
+    except Exception:
+        supabase_status = "error"
+        logger.exception("Could not initialize Supabase for health heartbeat")
+    return {"status": "ok", "supabase": supabase_status}
+
+
+@app.get("/api/leaderboard")
+async def leaderboard() -> dict[str, Any]:
+    return {"pitches": await _load_leaderboard()}
+
+
+@app.get("/api/verdict/{pitch_id}")
+async def get_verdict(pitch_id: str) -> dict[str, Any]:
+    pitch = await _load_pitch(pitch_id)
+    if pitch is None:
+        raise HTTPException(status_code=404, detail="Pitch verdict not found")
+    pitch.pop("founder_id", None)
+    return pitch
+
+
+@app.get("/verdict/{pitch_id}")
+async def verdict_page(pitch_id: str) -> FileResponse:
+    return FileResponse(INDEX_FILE)
+
+
+@app.post("/api/room")
+async def create_room(request: RoomCreate | None = None) -> dict[str, Any]:
+    room = await _create_room(
+        clock_seconds=request.clock_seconds if request else 90
+    )
+    return _room_document(room)
+
+
+@app.get("/api/room/by-pin/{pin}")
+async def lookup_room_by_pin(pin: str) -> dict[str, Any]:
+    room = _room_for(pin)
+    if room is None:
+        raise HTTPException(status_code=404, detail="Pitch Room not found")
+    return _room_document(room)
+
+
+@app.get("/api/room/{room_id}")
+async def lookup_room(room_id: str, founder_id: str | None = None) -> dict[str, Any]:
+    room = _room_for_binding(room_id, room_id, founder_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="Pitch Room not found")
+    return _room_document(room)
+
+
+@app.get("/api/room/{room_id}/verdict")
+async def get_room_verdict(
+    room_id: str,
+    founder_id: str | None = None,
+) -> dict[str, Any]:
+    room = _room_for_binding(room_id, room_id, founder_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="Pitch Room not found")
+    async with room.lock:
+        card = room.state.get("verdict_card")
+        if not card:
+            raise HTTPException(status_code=404, detail="Pitch verdict not found")
+        return copy.deepcopy(card)
+
+
+@app.websocket("/ws/dashboard/{room_ref}")
+async def dashboard_socket(websocket: WebSocket, room_ref: str) -> None:
+    room = _room_for_binding(
+        room_ref,
+        websocket.query_params.get("room_id"),
+        websocket.query_params.get("founder_id"),
+    )
+    if room is None:
+        await websocket.close(code=4403, reason="Room/founder binding is invalid")
+        return
+    await websocket.accept()
+    room.dashboards.add(websocket)
+    try:
+        await _send_socket_json(room, websocket, {"type": "state", "state": _snapshot(room)})
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        room.dashboards.discard(websocket)
+        room.socket_send_locks.pop(websocket, None)
+
+
+@app.websocket("/ws/sim/{room_ref}")
+async def simulator_socket(websocket: WebSocket, room_ref: str) -> None:
+    await websocket.accept()
+    room: Room | None = None
+    interrupted_utterance: str | None = None
+
+    async def send_voice(token: str, last: bool) -> None:
+        if room is None:
+            raise RuntimeError("Simulator WebSocket has not joined a room")
+        await _send_socket_json(
+            room,
+            websocket,
+            {"type": "token", "token": token, "last": last},
+        )
+
+    try:
+        join_message = await websocket.receive_json()
+        if not isinstance(join_message, dict) or join_message.get("type") != "join":
+            await websocket.send_json(
+                {"type": "error", "message": "A valid room/founder join payload is required."}
+            )
+            await websocket.close(code=4400, reason="Initial join payload required")
+            return
+        requested_room_id = str(join_message.get("room_id", ""))
+        requested_founder_id = str(join_message.get("founder_id", ""))
+        query_room_id = websocket.query_params.get("room_id")
+        query_founder_id = websocket.query_params.get("founder_id")
+        if (
+            (query_room_id and query_room_id != requested_room_id)
+            or (
+                query_founder_id
+                and not secrets.compare_digest(query_founder_id, requested_founder_id)
+            )
+        ):
+            await websocket.send_json(
+                {"type": "error", "message": "Room and founder IDs do not match."}
+            )
+            await websocket.close(code=4403, reason="Room/founder binding mismatch")
+            return
+        room = _room_for_binding(
+            room_ref,
+            requested_room_id,
+            requested_founder_id,
+        )
+        if room is None:
+            await websocket.send_json(
+                {"type": "error", "message": "This room/founder binding is invalid."}
+            )
+            await websocket.close(code=4403, reason="Room/founder binding is invalid")
+            return
+        room.simulators.add(websocket)
+        await _send_socket_json(
+            room,
+            websocket,
+            {
+                "type": "joined",
+                "room_id": room.room_id,
+                "founder_id": room.founder_id,
+                "active": room.state["call_started"] and not room.state["ended"],
+            },
+        )
+        await _send_socket_json(room, websocket, {"type": "state", "state": _snapshot(room)})
+        active_turn_task: asyncio.Task | None = None
+        while True:
+            message = await websocket.receive_json()
+            message_type = message.get("type")
+            if message_type == "start":
+                async with room.lock:
+                    if room.state["ended"]:
+                        started = False
+                    elif not room.state["call_started"]:
+                        room.state["call_started"] = True
+                        room.state["status"] = "live"
+                        started = True
+                    else:
+                        started = False
+                if room.state["ended"]:
+                    continue
+                if started:
+                    _start_clock(room)
+                    await _send_socket_json(
+                        room,
+                        websocket,
+                        {
+                            "type": "call_started",
+                            "room_id": room.room_id,
+                            "founder_id": room.founder_id,
+                        },
+                    )
+                    await _broadcast_state(room)
+                else:
+                    await _send_socket_json(
+                        room,
+                        websocket,
+                        {"type": "error", "message": "This call has already been started."},
+                    )
+                continue
+            if message_type == "end_call":
+                if not room.state["ended"]:
+                    await _finish_room(room, "founder_end")
+                continue
+            if message_type == "interrupt":
+                if room.state["ended"]:
+                    continue
+                interrupted_utterance = str(
+                    message.get("utteranceUntilInterrupt", "")
+                ).strip()
+                if interrupted_utterance:
+                    await _notify(
+                        room,
+                        f"Founder interrupted: “{interrupted_utterance}”",
+                        "warning",
+                    )
+                continue
+            if message_type != "turn":
+                await _send_socket_json(
+                    room,
+                    websocket,
+                    {"type": "error", "message": "Expected a turn or interrupt event."}
+                )
+                continue
+            if room.state["ended"]:
+                continue
+            if not room.state["call_started"]:
+                await _send_socket_json(
+                    room,
+                    websocket,
+                    {"type": "error", "message": "Press Start Call before sending your pitch."},
+                )
+                continue
+            user_text = str(message.get("text", "")).strip()
+            if not user_text or len(user_text) > MAX_TURN_LENGTH:
+                await _send_socket_json(
+                    room,
+                    websocket,
+                    {
+                        "type": "error",
+                        "message": f"Turn must be between 1 and {MAX_TURN_LENGTH} characters.",
+                    }
+                )
+                continue
+            if active_turn_task is not None and not active_turn_task.done():
+                await _send_socket_json(
+                    room,
+                    websocket,
+                    {"type": "error", "message": "The previous answer is still being evaluated."},
+                )
+                continue
+            if active_turn_task is not None:
+                await asyncio.gather(active_turn_task, return_exceptions=True)
+            active_turn_task = asyncio.create_task(
+                _record_turn(room, user_text, send_voice, interrupted_utterance)
+            )
+            interrupted_utterance = None
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception(
+            "Simulator WebSocket failed for room %s",
+            room.pin if room is not None else room_ref,
+        )
+        if room is not None:
+            try:
+                await _send_socket_json(
+                    room,
+                    websocket,
+                    {"type": "error", "message": "Simulator connection encountered an error."}
+                )
+            except (WebSocketDisconnect, RuntimeError, OSError):
+                pass
+    finally:
+        if room is not None:
+            room.simulators.discard(websocket)
+            room.socket_send_locks.pop(websocket, None)
+
+
+@app.websocket("/ws/twilio")
+async def twilio_socket(websocket: WebSocket) -> None:
+    await websocket.accept()
+    room: Room | None = None
+    auto_created_room = False
+    pin_digits = ""
+    interrupted_utterance: str | None = None
+    unpaired_send_lock = asyncio.Lock()
+    turn_lock = asyncio.Lock()
+    turn_tasks: set[asyncio.Task] = set()
+    call_sid: str | None = None
+
+    async def bind_room(candidate: Room) -> None:
+        nonlocal room, auto_created_room
+        previous_room = room
+        if previous_room is candidate:
+            if call_sid:
+                candidate.relay_call_sids[websocket] = call_sid
+            candidate.socket_send_locks[websocket] = unpaired_send_lock
+            return
+        if previous_room is not None:
+            previous_room.relays.discard(websocket)
+            previous_room.relay_call_sids.pop(websocket, None)
+            previous_room.socket_send_locks.pop(websocket, None)
+            if auto_created_room:
+                if previous_room.clock_task and not previous_room.clock_task.done():
+                    previous_room.clock_task.cancel()
+                async with rooms_lock:
+                    rooms.pop(previous_room.pin, None)
+                    rooms_by_id.pop(previous_room.room_id, None)
+        room = candidate
+        auto_created_room = False
+        candidate.socket_send_locks[websocket] = unpaired_send_lock
+        if call_sid:
+            candidate.relay_call_sids[websocket] = call_sid
+        await _pair_relay(websocket, candidate)
+
+    async def transfer_room_state(source: Room, destination: Room) -> None:
+        async with source.lock:
+            state = copy.deepcopy(source.state)
+        state["room_id"] = destination.room_id
+        state["founder_id"] = destination.founder_id
+        async with destination.lock:
+            destination.state = state
+        await _broadcast_state(destination)
+        if state["ended"]:
+            await _send_relays(destination, {"type": "end"})
+            if call_sid:
+                asyncio.create_task(_force_hangup_after_delay(call_sid))
+
+    async def process_prompt(user_text: str, interrupted: str | None) -> None:
+        async with turn_lock:
+            active_room = room
+            if active_room is None:
+                await send_voice("Enter your four-digit Pitch Room PIN to connect.", True)
+                return
+            active_room.relays.add(websocket)
+            try:
+                await _record_turn(active_room, user_text, send_voice, interrupted)
+            except Exception:
+                logger.exception("Could not process Twilio voice prompt")
+                try:
+                    await send_voice("I'm having trouble with the line. Please try again.", True)
+                except (WebSocketDisconnect, RuntimeError, OSError):
+                    pass
+            finally:
+                if room is not None and room is not active_room:
+                    await transfer_room_state(active_room, room)
+
+    async def send_message(message: dict[str, Any]) -> None:
+        async with unpaired_send_lock:
+            await websocket.send_json(message)
+
+    async def send_voice(token: str, last: bool) -> None:
+        await send_message({"type": "text", "token": token, "last": last})
+
+    try:
+        while True:
+            message = await websocket.receive_json()
+            event = message.get("type") or message.get("event")
+            if event == "setup":
+                custom = message.get("customParameters") or {}
+                pin = str(custom.get("pin", "")).strip()
+                candidate = _room_for(pin) if len(pin) == 4 and pin.isdigit() else None
+                call_sid = str(message.get("callSid", "")).strip() or call_sid
+                if candidate is not None:
+                    await bind_room(candidate)
+                    memory = custom.get("callerMemory") or custom.get("caller_memory")
+                    if memory:
+                        async with candidate.lock:
+                            candidate.state["caller_memory"] = str(memory)[:1_000]
+                elif not pin and room is None:
+                    room = await _create_room()
+                    auto_created_room = True
+                    room.socket_send_locks[websocket] = unpaired_send_lock
+                    if call_sid:
+                        room.relay_call_sids[websocket] = call_sid
+                    await _pair_relay(websocket, room)
+                continue
+            if event == "dtmf":
+                digit = str(message.get("digit", "")).strip()
+                if digit == "#":
+                    pin_digits = ""
+                    continue
+                if len(digit) == 1 and digit.isdigit():
+                    pin_digits = (pin_digits + digit)[-4:]
+                if len(pin_digits) == 4:
+                    candidate = _room_for(pin_digits)
+                    if candidate is None:
+                        pin_digits = ""
+                        await send_voice("That Pitch Room PIN was not found. Enter the four digits again.", True)
+                    else:
+                        await bind_room(candidate)
+                continue
+            if event == "interrupt":
+                interrupted_utterance = str(
+                    message.get("utteranceUntilInterrupt", "")
+                ).strip()
+                if room is not None and interrupted_utterance:
+                    await _notify(
+                        room,
+                        f"Founder interrupted: “{interrupted_utterance}”",
+                        "warning",
+                    )
+                continue
+            if event == "prompt":
+                user_text = str(message.get("voicePrompt", "")).strip()
+                if not user_text or len(user_text) > MAX_TURN_LENGTH:
+                    await send_voice("I couldn't catch that. Please try again.", True)
+                    continue
+                task = asyncio.create_task(
+                    process_prompt(user_text, interrupted_utterance)
+                )
+                turn_tasks.add(task)
+                task.add_done_callback(turn_tasks.discard)
+                interrupted_utterance = None
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("Twilio ConversationRelay WebSocket failed")
+        try:
+            await send_message(
+                {"type": "error", "message": "ConversationRelay handler encountered an error."}
+            )
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            pass
+    finally:
+        for task in turn_tasks:
+            task.cancel()
+        if turn_tasks:
+            await asyncio.gather(*turn_tasks, return_exceptions=True)
+        if room is not None:
+            room.relays.discard(websocket)
+            room.relay_call_sids.pop(websocket, None)
+            room.socket_send_locks.pop(websocket, None)
