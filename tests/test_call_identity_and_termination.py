@@ -82,11 +82,13 @@ class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
                 "id": "shared-verdict-test",
                 "founder_id": room["founder_id"],
                 "room_id": room["room_id"],
+                "caller_phone": "+15551234567",
                 "verdict": "FUNDED",
             }
             shared = client.get("/api/verdict/shared-verdict-test")
             self.assertEqual(shared.status_code, 200)
             self.assertNotIn("founder_id", shared.json())
+            self.assertNotIn("caller_phone", shared.json())
             main.memory_pitches.pop("shared-verdict-test", None)
 
             binding = f"room_id={room['room_id']}&founder_id={room['founder_id']}"
@@ -261,13 +263,22 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
         with TestClient(main.app) as client:
             browser_room = client.post("/api/room").json()
             original_pins = set(main.rooms)
+            paired = threading.Event()
+            original_pair = main._pair_relay
+
+            async def signal_pair(websocket, room):
+                await original_pair(websocket, room)
+                paired.set()
+
             with (
                 patch.object(main, "_start_clock", new=lambda _room: None),
+                patch.object(main, "_pair_relay", signal_pair),
                 client.websocket_connect("/ws/twilio") as socket,
             ):
                 socket.send_json(
                     {"type": "setup", "callSid": "CA123", "customParameters": {}}
                 )
+                self.assertTrue(paired.wait(timeout=2))
                 direct_pin = (set(main.rooms) - original_pins).pop()
                 direct_room = main.rooms[direct_pin]
                 self.assertEqual(direct_room.state["status"], "live")
@@ -286,6 +297,70 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
                     list(main.rooms[browser_room["pin"]].relay_call_sids.values()),
                     ["CA123"],
                 )
+
+            main.rooms.pop(browser_room["pin"], None)
+            main.rooms_by_id.pop(browser_room["room_id"], None)
+
+    def test_midcall_dtmf_binding_pushes_the_full_direct_call_snapshot(self):
+        with TestClient(main.app) as client:
+            browser_room = client.post("/api/room").json()
+            existing_pins = set(main.rooms)
+            paired = threading.Event()
+            original_pair = main._pair_relay
+
+            async def signal_pair(websocket, room):
+                await original_pair(websocket, room)
+                paired.set()
+
+            binding = (
+                f"room_id={browser_room['room_id']}"
+                f"&founder_id={browser_room['founder_id']}"
+            )
+            with (
+                patch.object(main, "_start_clock", new=lambda _room: None),
+                patch.object(main, "_pair_relay", signal_pair),
+                client.websocket_connect(
+                    f"/ws/dashboard/{browser_room['room_id']}?{binding}"
+                ) as dashboard,
+            ):
+                dashboard.receive_json()
+                with client.websocket_connect("/ws/twilio") as caller:
+                    caller.send_json({"type": "setup", "customParameters": {}})
+                    self.assertTrue(paired.wait(timeout=2))
+                    direct_pin = next(pin for pin in main.rooms if pin not in existing_pins)
+                    direct_room = main.rooms[direct_pin]
+                    direct_room.state.update(
+                        {
+                            "history": [
+                                {"role": "user", "text": "We reached 42 customers."},
+                                {"role": "assistant", "text": "Show me the retention."},
+                            ],
+                            "deal_meter": 82,
+                            "valuation": 1_250_000,
+                            "red_flags": ["Churn remains unmeasured."],
+                            "green_flags": ["Revenue doubled."],
+                            "active_shark": 2,
+                            "clock_seconds": 37,
+                            "clock_limit_seconds": 90,
+                        }
+                    )
+
+                    for digit in browser_room["pin"]:
+                        caller.send_json({"type": "dtmf", "digit": digit})
+
+                    snapshot_event = dashboard.receive_json()
+
+            state = snapshot_event["state"]
+            self.assertEqual(snapshot_event["type"], "state")
+            self.assertEqual(state["history"], direct_room.state["history"])
+            self.assertEqual(state["deal_meter"], 82)
+            self.assertEqual(state["valuation"], 1_250_000)
+            self.assertEqual(state["red_flags"], ["Churn remains unmeasured."])
+            self.assertEqual(state["green_flags"], ["Revenue doubled."])
+            self.assertEqual(state["active_shark"], 2)
+            self.assertEqual(state["clock_seconds"], 37)
+            self.assertEqual(state["room_id"], browser_room["room_id"])
+            self.assertEqual(state["founder_id"], browser_room["founder_id"])
 
             main.rooms.pop(browser_room["pin"], None)
             main.rooms_by_id.pop(browser_room["room_id"], None)

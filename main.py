@@ -11,22 +11,33 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Awaitable, Callable
+from urllib.parse import parse_qsl
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.datastructures import FormData
 from supabase import Client, create_client
+from twilio.request_validator import RequestValidator
+from twilio.twiml.voice_response import VoiceResponse
 
 from brain.engine import (
     EvalResult,
     align_offer_valuation,
     evaluate_turn,
+    format_spoken_currency,
     guard_voice_reply,
     spoken_reply_chunks,
     stream_shark_reply,
+)
+from brain.memory import (
+    fetch_caller_memory,
+    get_cached_caller_memory,
+    remember_caller_memory,
+    save_caller_memory,
 )
 
 load_dotenv()
@@ -48,12 +59,17 @@ _SUMMARY_OUTCOME = re.compile(
     r"(?:[.!?].*)?$",
     re.IGNORECASE,
 )
+_INCOMPLETE_CURRENCY_TAIL = re.compile(
+    r"\$\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|m|b|thousand|million|billion))?\s*$",
+    re.IGNORECASE,
+)
 
 
 @dataclass
 class Room:
     pin: str
     state: dict[str, Any]
+    caller_phone: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     dashboards: set[WebSocket] = field(default_factory=set)
     relays: set[WebSocket] = field(default_factory=set)
@@ -475,10 +491,25 @@ async def _finish_room(room: Room, reason: str) -> None:
             "green_flags": list(room.state["green_flags"]),
             "active_shark": active_shark,
             "created_at": datetime.now(timezone.utc).isoformat(),
+            "caller_phone": room.caller_phone,
         }
+        memory_summary = _clean_summary(pitch["startup_summary"]).rstrip(".!?")
+        pitch["caller_memory"] = (
+            f"The caller pitched {memory_summary}; the pitch received a "
+            f"{pitch['verdict']} verdict at a "
+            f"{format_spoken_currency(pitch['valuation'])} valuation."
+        )
+        remember_caller_memory(room.caller_phone, pitch["caller_memory"])
 
     for call_sid in set(room.relay_call_sids.values()):
         asyncio.create_task(_force_hangup_after_delay(call_sid))
+
+    caller_phone = pitch.get("caller_phone")
+    memory_task = None
+    if caller_phone:
+        memory_task = asyncio.create_task(
+            save_caller_memory(caller_phone, pitch["caller_memory"])
+        )
 
     await _send_simulators(
         room,
@@ -509,6 +540,11 @@ async def _finish_room(room: Room, reason: str) -> None:
     persist_task = asyncio.create_task(_store_pitch(pitch))
     await asyncio.sleep(max(2.0, min(10.0, len(closing_line.split()) / 2.0)))
     await persist_task
+    if memory_task is not None:
+        try:
+            await asyncio.wait_for(memory_task, timeout=3)
+        except TimeoutError:
+            logger.warning("Twilio caller memory save timed out for room %s", room.pin)
     async with room.lock:
         if room.state["status"] != "closing":
             return
@@ -830,6 +866,50 @@ async def home() -> FileResponse:
     return FileResponse(INDEX_FILE)
 
 
+@app.post("/twiml")
+async def twiml(request: Request) -> Response:
+    auth_token = os.getenv("TWILIO_AUTH_TOKEN")
+    if auth_token:
+        body = (await request.body()).decode("utf-8")
+        parameters = FormData(parse_qsl(body, keep_blank_values=True))
+        signature = request.headers.get("X-Twilio-Signature", "")
+        if not signature or not RequestValidator(auth_token).validate(
+            str(request.url),
+            parameters,
+            signature,
+        ):
+            raise HTTPException(status_code=403, detail="Invalid Twilio signature")
+
+    interrupt_sensitivity = os.getenv(
+        "TWILIO_INTERRUPT_SENSITIVITY",
+        "medium",
+    ).strip().lower()
+    if interrupt_sensitivity not in {"low", "medium", "high"}:
+        raise HTTPException(
+            status_code=500,
+            detail="TWILIO_INTERRUPT_SENSITIVITY must be low, medium, or high",
+        )
+
+    relay_scheme = "wss" if request.url.scheme == "https" else "ws"
+    relay_url = request.url.replace(
+        scheme=relay_scheme,
+        path="/ws/twilio",
+        query="",
+        fragment="",
+    )
+    response = VoiceResponse()
+    response.connect().conversation_relay(
+        url=str(relay_url),
+        interruptible=True,
+        interrupt_sensitivity=interrupt_sensitivity,
+        welcome_greeting=os.getenv(
+            "VICTOR_WELCOME_GREETING",
+            "Welcome to PitchLine. I'm Victor. Give me your thirty-second pitch.",
+        ),
+    )
+    return Response(content=str(response), media_type="application/xml")
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     global last_supabase_heartbeat, supabase_heartbeat_status
@@ -878,6 +958,7 @@ async def get_verdict(pitch_id: str) -> dict[str, Any]:
     if pitch is None:
         raise HTTPException(status_code=404, detail="Pitch verdict not found")
     pitch.pop("founder_id", None)
+    pitch.pop("caller_phone", None)
     return pitch
 
 
@@ -1135,6 +1216,44 @@ async def twilio_socket(websocket: WebSocket) -> None:
     turn_lock = asyncio.Lock()
     turn_tasks: set[asyncio.Task] = set()
     call_sid: str | None = None
+    caller_memory_task: asyncio.Task | None = None
+    voice_buffer = ""
+
+    async def load_caller_memory(caller_id: str) -> None:
+        try:
+            client = await asyncio.to_thread(_supabase_client)
+            memory = await fetch_caller_memory(caller_id, client)
+            if not memory:
+                return
+            while room is not None:
+                active_room = room
+                async with active_room.lock:
+                    if room is not active_room:
+                        continue
+                    active_room.state["caller_memory"] = memory
+                    active_room.caller_phone = caller_id
+                    return
+        except Exception:
+            logger.exception("Could not load caller memory")
+
+    async def transfer_room_state(
+        source: Room,
+        destination: Room,
+        *,
+        broadcast: bool = True,
+    ) -> None:
+        async with source.lock:
+            state = copy.deepcopy(source.state)
+        state["room_id"] = destination.room_id
+        state["founder_id"] = destination.founder_id
+        async with destination.lock:
+            destination.state = state
+        if broadcast:
+            await _broadcast_state(destination)
+        if state["ended"]:
+            await _send_relays(destination, {"type": "end"})
+            if call_sid:
+                asyncio.create_task(_force_hangup_after_delay(call_sid))
 
     async def bind_room(candidate: Room) -> None:
         nonlocal room, auto_created_room
@@ -1149,8 +1268,14 @@ async def twilio_socket(websocket: WebSocket) -> None:
             previous_room.relay_call_sids.pop(websocket, None)
             previous_room.socket_send_locks.pop(websocket, None)
             if auto_created_room:
+                async with previous_room.lock:
+                    caller_phone = previous_room.caller_phone
+                async with candidate.lock:
+                    if caller_phone and not candidate.caller_phone:
+                        candidate.caller_phone = caller_phone
                 if previous_room.clock_task and not previous_room.clock_task.done():
                     previous_room.clock_task.cancel()
+                await transfer_room_state(previous_room, candidate, broadcast=False)
                 async with rooms_lock:
                     rooms.pop(previous_room.pin, None)
                     rooms_by_id.pop(previous_room.room_id, None)
@@ -1161,21 +1286,15 @@ async def twilio_socket(websocket: WebSocket) -> None:
             candidate.relay_call_sids[websocket] = call_sid
         await _pair_relay(websocket, candidate)
 
-    async def transfer_room_state(source: Room, destination: Room) -> None:
-        async with source.lock:
-            state = copy.deepcopy(source.state)
-        state["room_id"] = destination.room_id
-        state["founder_id"] = destination.founder_id
-        async with destination.lock:
-            destination.state = state
-        await _broadcast_state(destination)
-        if state["ended"]:
-            await _send_relays(destination, {"type": "end"})
-            if call_sid:
-                asyncio.create_task(_force_hangup_after_delay(call_sid))
-
     async def process_prompt(user_text: str, interrupted: str | None) -> None:
         async with turn_lock:
+            if caller_memory_task is not None and (
+                room is None or not room.state.get("caller_memory")
+            ):
+                try:
+                    await asyncio.wait_for(asyncio.shield(caller_memory_task), timeout=3)
+                except TimeoutError:
+                    logger.warning("Caller memory lookup timed out before the first turn")
             active_room = room
             if active_room is None:
                 await send_voice("Enter your four-digit Pitch Room PIN to connect.", True)
@@ -1198,7 +1317,18 @@ async def twilio_socket(websocket: WebSocket) -> None:
             await websocket.send_json(message)
 
     async def send_voice(token: str, last: bool) -> None:
-        await send_message({"type": "text", "token": token, "last": last})
+        nonlocal voice_buffer
+        voice_buffer += token
+        if not last and (
+            not voice_buffer[-1:].isspace()
+            and voice_buffer[-1:] not in {".", "?", "!", ",", ";", ":"}
+        ):
+            return
+        if not last and _INCOMPLETE_CURRENCY_TAIL.search(voice_buffer):
+            return
+        outgoing = voice_buffer
+        voice_buffer = ""
+        await send_message({"type": "text", "token": outgoing, "last": last})
 
     try:
         while True:
@@ -1209,6 +1339,12 @@ async def twilio_socket(websocket: WebSocket) -> None:
                 pin = str(custom.get("pin", "")).strip()
                 candidate = _room_for(pin) if len(pin) == 4 and pin.isdigit() else None
                 call_sid = str(message.get("callSid", "")).strip() or call_sid
+                caller_id = str(
+                    message.get("caller_id")
+                    or message.get("callerId")
+                    or message.get("from")
+                    or ""
+                ).strip()
                 if candidate is not None:
                     await bind_room(candidate)
                     memory = custom.get("callerMemory") or custom.get("caller_memory")
@@ -1222,6 +1358,17 @@ async def twilio_socket(websocket: WebSocket) -> None:
                     if call_sid:
                         room.relay_call_sids[websocket] = call_sid
                     await _pair_relay(websocket, room)
+                if room is not None and caller_id:
+                    cached_memory = get_cached_caller_memory(caller_id)
+                    async with room.lock:
+                        room.caller_phone = caller_id
+                        if not room.state.get("caller_memory") and cached_memory:
+                            room.state["caller_memory"] = cached_memory
+                        needs_memory_lookup = not room.state.get("caller_memory")
+                    if needs_memory_lookup:
+                        caller_memory_task = asyncio.create_task(
+                            load_caller_memory(caller_id)
+                        )
                 continue
             if event == "dtmf":
                 digit = str(message.get("digit", "")).strip()
@@ -1271,6 +1418,9 @@ async def twilio_socket(websocket: WebSocket) -> None:
         except (WebSocketDisconnect, RuntimeError, OSError):
             pass
     finally:
+        if caller_memory_task is not None and not caller_memory_task.done():
+            caller_memory_task.cancel()
+            await asyncio.gather(caller_memory_task, return_exceptions=True)
         for task in turn_tasks:
             task.cancel()
         if turn_tasks:

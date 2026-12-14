@@ -15,6 +15,7 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "supabase>=2.34.1",
     "twilio>=9.14.0",
+    "twilio-agent-connect>=2.7.0",
     "uvicorn[standard]>=0.56.0",
     "websockets>=15.0.1",
 ]

@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import time
+from decimal import Decimal
 from functools import lru_cache
 from typing import AsyncGenerator
 
@@ -41,15 +42,65 @@ _MONEY_AMOUNT = re.compile(
     rf"|\b(?:{_NUMBER_WORD}[\s-]+)+(?:dollars?|bucks?|million|billion|thousand|grand)\b",
     re.IGNORECASE,
 )
+_CURRENCY_AMOUNT = re.compile(
+    r"\$\s*(-?\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*(billion|million|thousand|[kmb])\b)?",
+    re.IGNORECASE,
+)
+_CURRENCY_TOKEN = re.compile(r"^\$\d+(?:\.\d+)?(?:[KMB])?$", re.IGNORECASE)
+_CURRENCY_UNITS = {"billion", "million", "thousand"}
 
 
 def normalize_tts_spacing(text: str) -> str:
     return _SENTENCE_SPACING.sub(r"\1 ", text)
 
 
+def format_spoken_currency(amount: int | float | Decimal) -> str:
+    value = Decimal(str(amount))
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    if value >= 1_000_000_000:
+        scaled = (value / Decimal(1_000_000_000)).quantize(Decimal("0.01"))
+        unit = " billion"
+    elif value >= 1_000_000:
+        scaled = (value / Decimal(1_000_000)).quantize(Decimal("0.01"))
+        unit = " million"
+    elif value >= 1_000:
+        scaled = (value / Decimal(1_000)).quantize(Decimal("0.01"))
+        if scaled >= 1_000:
+            scaled = Decimal(1)
+            unit = " million"
+        else:
+            unit = "K"
+    else:
+        scaled = value.normalize()
+        unit = ""
+    number = format(scaled.normalize(), "f")
+    return f"{sign}${number}{unit}"
+
+
+def normalize_spoken_currency(text: str) -> str:
+    multipliers = {
+        "k": Decimal(1_000),
+        "thousand": Decimal(1_000),
+        "m": Decimal(1_000_000),
+        "million": Decimal(1_000_000),
+        "b": Decimal(1_000_000_000),
+        "billion": Decimal(1_000_000_000),
+    }
+
+    def replace(match: re.Match[str]) -> str:
+        amount = Decimal(match.group(1).replace(",", ""))
+        unit = (match.group(2) or "").lower()
+        return format_spoken_currency(amount * multipliers.get(unit, Decimal(1)))
+
+    return _CURRENCY_AMOUNT.sub(replace, text)
+
+
 def guard_voice_reply(text: str) -> str:
     """Keep spoken replies to one question and at most 28 words."""
-    text = normalize_tts_spacing(" ".join(text.split())).strip()
+    text = normalize_tts_spacing(
+        normalize_spoken_currency(" ".join(text.split()))
+    ).strip()
     if not text:
         return ""
 
@@ -75,7 +126,8 @@ def align_offer_valuation(text: str, valuation: int) -> str:
     for sentence in sentences:
         if _OFFER_CONTEXT.search(sentence) and _MONEY_AMOUNT.search(sentence):
             sentence = (
-                f"The offer is at ${valuation:,}, the valuation on your PitchLine screen."
+                f"The offer is at {format_spoken_currency(valuation)}, "
+                "the valuation on your PitchLine screen."
             )
         aligned.append(sentence)
     return guard_voice_reply(" ".join(aligned))
@@ -83,10 +135,26 @@ def align_offer_valuation(text: str, valuation: int) -> str:
 
 def spoken_reply_chunks(text: str, words_per_chunk: int = 5) -> list[str]:
     words = text.split()
+    groups: list[str] = []
+    index = 0
+    while index < len(words):
+        group = words[index]
+        if (
+            _CURRENCY_TOKEN.fullmatch(group)
+            and index + 1 < len(words)
+            and words[index + 1].casefold() in _CURRENCY_UNITS
+        ):
+            group = f"{group} {words[index + 1]}"
+            index += 1
+            if index + 1 < len(words) and words[index + 1].casefold() == "dollars":
+                group = f"{group} {words[index + 1]}"
+                index += 1
+        groups.append(group)
+        index += 1
     return [
-        " ".join(words[index : index + words_per_chunk])
-        + (" " if index + words_per_chunk < len(words) else "")
-        for index in range(0, len(words), words_per_chunk)
+        " ".join(groups[index : index + words_per_chunk])
+        + (" " if index + words_per_chunk < len(groups) else "")
+        for index in range(0, len(groups), words_per_chunk)
     ]
 class EvalResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -137,11 +205,15 @@ async def stream_shark_reply(
     system_prompt = SHARK_1_SYSTEM if active_shark == 1 else SHARK_2_SYSTEM
 
     if caller_memory:
-        system_prompt += f"\nCALLER MEMORY (they called before): {caller_memory}\n"
+        system_prompt += (
+            "\nCALLER MEMORY (they called before): "
+            f"{caller_memory}\nOpen by recognizing their previous pitch and teasing them "
+            "about how it went. Use only details in this memory; then ask what changed."
+        )
     if valuation is not None and deal_meter is not None and clock_seconds is not None:
         system_prompt += (
             "\nLIVE PITCHLINE ROOM STATE:"
-            f"\nDashboard valuation: ${valuation:,}."
+            f"\nDashboard valuation: {format_spoken_currency(valuation)}."
             f"\nDeal Meter: {deal_meter}/100."
             f"\nClock remaining: {clock_seconds} seconds."
             "\nIf you state a numeric offer valuation, use this exact dashboard value. "

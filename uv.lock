@@ -1190,6 +1190,7 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "supabase" },
     { name = "twilio" },
+    { name = "twilio-agent-connect" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
 ]
@@ -1203,6 +1204,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "supabase", specifier = ">=2.34.1" },
     { name = "twilio", specifier = ">=9.14.0" },
+    { name = "twilio-agent-connect", specifier = ">=2.7.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
     { name = "websockets", specifier = ">=15.0.1" },
 ]
@@ -1502,6 +1504,18 @@ crypto = [
 ]
 
 [[package]]
+name = "python-dateutil"
+version = "2.9.0.post0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "six" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/66/c0/0c8b6ad9f17a802ee498c46e004a0eb49bc148f2fd230864601a86dcf6db/python-dateutil-2.9.0.post0.tar.gz", hash = "sha256:37dd54208da7e1cd875388217d5e00ebd4179249f90fb72437e91a35459a0ad3", size = 342432, upload-time = "2024-03-01T18:36:20.211Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ec/57/56b9bcc3c9c6a792fcbaf139543cee77261f3651ca9da0c93f5c1221264b/python_dateutil-2.9.0.post0-py2.py3-none-any.whl", hash = "sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427", size = 229892, upload-time = "2024-03-01T18:36:18.57Z" },
+]
+
+[[package]]
 name = "python-dotenv"
 version = "1.2.4"
 source = { registry = "https://pypi.org/simple" }
@@ -1602,6 +1616,29 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/e2a2b89f2d3e2179abd6d00ebd70bff6273f37fb3e0cc209f48b39d00cbf/requests-2.34.2.tar.gz", hash = "sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed", size = 142856, upload-time = "2026-05-14T19:25:27.735Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl", hash = "sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0", size = 73075, upload-time = "2026-05-14T19:25:26.443Z" },
+]
+
+[[package]]
+name = "segment-analytics-python"
+version = "2.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "python-dateutil" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/6c/e6/528c8b52eb7f2c35a4f240a06cdcdca0787b9667395cbef831a142230efb/segment_analytics_python-2.4.0.tar.gz", hash = "sha256:56184d755aa73415a59e113239f14ff0f98b3bd77b6bfea6c6034a87de561a38", size = 105138, upload-time = "2026-09-29T16:31:09.709Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0c/ea/b28606a3b5aace55a9bcba7c547fa74a209aae71f0807cfc8f8df4dfcc45/segment_analytics_python-2.4.0-py3-none-any.whl", hash = "sha256:0e809bb5555454ac229e52c86c9998b7f6919ffa11cc9cfa70867dd3b2ea87a7", size = 39304, upload-time = "2026-09-29T16:31:08.504Z" },
+]
+
+[[package]]
+name = "six"
+version = "1.17.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68a0e064b6af791aa332cf192da575fd474ed7d6f16a2/six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81", size = 34031, upload-time = "2024-12-04T17:35:28.174Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
 ]
 
 [[package]]
@@ -1717,6 +1754,21 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/d7/c3/936d593eee6db0db318c6b3d37727513394eef1014b078a6d550c5a67731/twilio-9.14.0.tar.gz", hash = "sha256:a145d2ffc9da69b6604c01b5e52a86c5eddeddd8a3d8a6f827858e8b420f380d", size = 1823515, upload-time = "2026-12-03T13:02:05.217Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4c/14/a0d29f7a3f38737964b30f513a444c682c64f08d8918dac15bb8f03d3ead/twilio-9.14.0-py2.py3-none-any.whl", hash = "sha256:ad8a10de9036a0dbb2392cd04a78cfe5ae5e386424c4163217bdc0809fd378e6", size = 2535022, upload-time = "2026-12-03T13:02:02.759Z" },
+]
+
+[[package]]
+name = "twilio-agent-connect"
+version = "2.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "segment-analytics-python" },
+    { name = "twilio" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/92/1d/97dd037f67a24fdba8696211ddf4a5064aa901277119f042c39b02a024bc/twilio_agent_connect-2.7.0.tar.gz", hash = "sha256:ac49711adba44b609fb3e9a7d485b6f7ab0b6e00db437f3141de089eee86e346", size = 153718, upload-time = "2026-12-03T15:17:13.987Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ac/03/d2cf326f36f2a8dd29b34a5d26b8d01d7c8ea6e30e468a5d308c53b70ca6/twilio_agent_connect-2.7.0-py3-none-any.whl", hash = "sha256:916651fe0f7020ef1a2c42cf346c1d75bd38e82a6f3eae221e1f2f9d69849154", size = 200557, upload-time = "2026-12-03T15:17:12.693Z" },
 ]
 
 [[package]]

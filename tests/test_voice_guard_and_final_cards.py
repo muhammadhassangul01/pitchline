@@ -3,7 +3,14 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import main
-from brain.engine import EvalResult, align_offer_valuation, guard_voice_reply
+from brain.engine import (
+    EvalResult,
+    align_offer_valuation,
+    format_spoken_currency,
+    guard_voice_reply,
+    normalize_spoken_currency,
+    spoken_reply_chunks,
+)
 
 
 def _evaluation(**overrides):
@@ -61,10 +68,24 @@ class VoiceGuardTests(unittest.TestCase):
         ):
             with self.subTest(reply=reply):
                 aligned = align_offer_valuation(reply, 1_300_000)
-                self.assertIn("$1,300,000", aligned)
+                self.assertIn("$1.3 million", aligned)
                 self.assertNotIn("one million", aligned.lower())
                 self.assertLessEqual(len(aligned.split()), 28)
                 self.assertLessEqual(aligned.count("?"), 1)
+
+    def test_currency_is_spoken_cleanly_and_stays_with_its_unit_when_chunked(self):
+        self.assertEqual(format_spoken_currency(1_250_000), "$1.25 million")
+        self.assertEqual(format_spoken_currency(450_000), "$450K")
+        self.assertEqual(
+            normalize_spoken_currency("Revenue reached $1,250,000."),
+            "Revenue reached $1.25 million.",
+        )
+
+        chunks = spoken_reply_chunks(
+            "Victor says the offer is $1.25 million today."
+        )
+        self.assertEqual(chunks, ["Victor says the offer is ", "$1.25 million today."])
+        self.assertFalse(any(chunk.endswith("$1.25") for chunk in chunks))
 
 
 class FinalCardSummaryTests(unittest.TestCase):
@@ -197,8 +218,8 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
                 interrupted_utterance="What is your offer?",
             )
 
-        spoken_reply = " ".join(token for token, _ in spoken)
-        self.assertIn("$1,300,000", spoken_reply)
+        spoken_reply = " ".join("".join(token for token, _ in spoken).split())
+        self.assertIn("$1.3 million", spoken_reply)
         self.assertNotIn("one million", spoken_reply.lower())
         self.assertEqual(sum(last for _, last in spoken), 1)
         self.assertEqual(room.state["valuation"], 1_300_000)
