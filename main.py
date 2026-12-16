@@ -48,6 +48,7 @@ logger = logging.getLogger("pitchline")
 BASE_DIR = Path(__file__).resolve().parent
 INDEX_FILE = BASE_DIR / "static" / "index.html"
 MAX_TURN_LENGTH = 2_000
+LEADERBOARD_TIMEOUT_SECONDS = 5
 _SUMMARY_OUTCOME = re.compile(
     r"\s*,?\s*(?:and\s+)?(?:successfully\s+)?"
     r"(?:(?:the\s+)?founder\s+)?(?:officially\s+)?"
@@ -72,6 +73,11 @@ _ACCEPTANCE_RE = re.compile(
     r"i accept(?: the offer)?|i'm in|im in|"
     r"let['’]?s do it|lock it in|accept(?: the offer)?)"
     r"[.!?,\s]*$",
+    re.IGNORECASE,
+)
+_IMMUNITY_OFFER_RE = re.compile(
+    r"\bfederal\s+immunity\b.{0,80}\b(?:offer(?:ing)?|table|accept)\b|"
+    r"\b(?:offer(?:ing)?)\b.{0,80}\bfederal\s+immunity\b",
     re.IGNORECASE,
 )
 SILENCE_JAB_SECONDS = 6
@@ -255,18 +261,29 @@ async def _force_hangup_after_delay(call_sid: str) -> None:
 async def _load_leaderboard() -> list[dict[str, Any]]:
     rows: dict[str, dict[str, Any]] = {}
     try:
-        client = await asyncio.to_thread(_supabase_client)
+        deadline = asyncio.get_running_loop().time() + LEADERBOARD_TIMEOUT_SECONDS
+        client = await asyncio.wait_for(
+            asyncio.to_thread(_supabase_client),
+            timeout=LEADERBOARD_TIMEOUT_SECONDS,
+        )
         if client is not None:
-            result = await asyncio.to_thread(
-                lambda: client.table("pitches")
-                .select(
-                    "id,pin,startup_summary,valuation,deal_meter,verdict,"
-                    "red_flags,green_flags,active_shark,created_at"
-                )
-                .eq("verdict", "FUNDED")
-                .order("valuation", desc=True)
-                .limit(10)
-                .execute()
+            remaining = max(
+                0,
+                deadline - asyncio.get_running_loop().time(),
+            )
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    lambda: client.table("pitches")
+                    .select(
+                        "id,pin,startup_summary,valuation,deal_meter,verdict,"
+                        "red_flags,green_flags,active_shark,created_at"
+                    )
+                    .eq("verdict", "FUNDED")
+                    .order("valuation", desc=True)
+                    .limit(10)
+                    .execute()
+                ),
+                timeout=remaining,
             )
             rows.update({row["id"]: row for row in (result.data or [])})
     except Exception:
@@ -819,6 +836,7 @@ async def _record_turn(
         early_meter = max(0, min(100, deal_meter + early_evaluation.deal_meter_delta))
         if (
             early_deal_closed
+            or early_meter >= 100
             or early_clock <= 0
             or early_meter <= 0
             or early_evaluation.should_hang_up
@@ -842,15 +860,20 @@ async def _record_turn(
         return
     end_watch_task.cancel()
     await asyncio.gather(end_watch_task, return_exceptions=True)
-    immediate_deal_close = (
+    immediate_case_close = (
         evaluation_task.done()
         and not evaluation_task.cancelled()
         and evaluation_task.exception() is None
-        and active_shark == 2
-        and elena_offer_made
-        and evaluation_task.result().deal_closed
+        and (
+            (
+                active_shark == 2
+                and elena_offer_made
+                and evaluation_task.result().deal_closed
+            )
+            or deal_meter + evaluation_task.result().deal_meter_delta >= 100
+        )
     )
-    if immediate_deal_close:
+    if immediate_case_close:
         reply_task.cancel()
         await asyncio.gather(reply_task, return_exceptions=True)
         reply_result: tuple[str, bool] | BaseException = ("", False)
@@ -886,16 +909,11 @@ async def _record_turn(
         reply, reply_delivered = reply_result
 
     if isinstance(evaluation_result, BaseException):
-        logger.error(
-            "Pitch evaluation failed for room %s",
-            room.pin,
-            exc_info=(
-                type(evaluation_result),
-                evaluation_result,
-                evaluation_result.__traceback__,
-            ),
+        print(
+            f"[WARNING] Forensic evaluator failed for room {room.pin} "
+            f"({type(evaluation_result).__name__}).",
+            flush=True,
         )
-        await _notify(room, "Forensic scoring is temporarily unavailable.", "error")
         should_end = False
         takeover = False
     else:
@@ -912,12 +930,14 @@ async def _record_turn(
                     and elena_offer_made
                     and room.state["elena_offer_made"]
                 )
-                if deal_closed:
-                    room.state["deal_closed"] = True
                 room.state["deal_meter"] = max(
                     0,
                     min(100, room.state["deal_meter"] + result.deal_meter_delta),
                 )
+                if room.state["deal_meter"] >= 100:
+                    deal_closed = True
+                if deal_closed:
+                    room.state["deal_closed"] = True
                 if deal_closed:
                     room.state["deal_meter"] = max(65, room.state["deal_meter"])
                 room.state["valuation"] = max(
@@ -950,7 +970,7 @@ async def _record_turn(
                         takeover = True
                         room.state["alerts"].append(
                             {
-                                "message": "Federal jurisdiction transferred to Special Agent Rostova.",
+                                "message": "Special Agent Rostova has seized the line under federal jurisdiction.",
                                 "level": "takeover",
                             }
                         )
@@ -1028,17 +1048,8 @@ async def _record_turn(
                 room.state["history"].append(
                     {"role": "assistant", "text": hijack_line, "shark": 2}
                 )
-                room.state["elena_offer_made"] = True
         reply = ""
         await _broadcast_state(room)
-        await _broadcast(
-            room,
-            {
-                "type": "alert",
-                "level": "takeover",
-                "message": "Special Agent Rostova has seized the line under federal jurisdiction.",
-            },
-        )
 
     if should_end:
         await _finish_room(room, end_reason or "investor_hangup")
@@ -1051,7 +1062,7 @@ async def _record_turn(
                 room.state["history"].append(
                     {"role": "assistant", "text": reply, "shark": active_shark}
                 )
-                if active_shark == 2:
+                if active_shark == 2 and _IMMUNITY_OFFER_RE.search(reply):
                     room.state["elena_offer_made"] = True
                 recorded = True
         if recorded:

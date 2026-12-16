@@ -1,7 +1,9 @@
 import asyncio
 import copy
 import threading
+import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import main
@@ -754,6 +756,17 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(room.state["verdict_card"]["founder_id"], room.founder_id)
                 if reason == "deal_closed":
                     self.assertEqual(room.state["verdict_card"]["type"], "term_sheet")
+                    self.assertEqual(
+                        room.state["history"][-1]["text"],
+                        main.ROSTOVA_DEAL_CLOSING_LINE,
+                    )
+                    closing = next(
+                        event
+                        for event in events
+                        if event["type"] == "token" and event.get("closing")
+                    )
+                    self.assertEqual(closing["token"], main.ROSTOVA_DEAL_CLOSING_LINE)
+                    self.assertEqual(closing["shark"], 2)
                 if reason == "meter_zero":
                     self.assertEqual(room.state["verdict_card"]["type"], "rejection")
 
@@ -807,6 +820,80 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
                     await main._record_turn(room, "Close this pitch.", noop, None)
 
                 finish.assert_awaited_once_with(room, case["reason"])
+
+
+class LeaderboardTests(unittest.TestCase):
+    def test_api_returns_cleared_cases_from_memory_without_supabase(self):
+        pitch = {
+            "id": "cleared-case-1",
+            "pin": "1234",
+            "startup_summary": "The witness and access log confirm the timeline.",
+            "valuation": 1_000_000,
+            "deal_meter": 100,
+            "verdict": "FUNDED",
+            "red_flags": [],
+            "green_flags": ["Access log matched the witness"],
+            "active_shark": 2,
+            "created_at": "2026-12-16T00:00:00+00:00",
+        }
+        with (
+            patch.object(main, "_supabase_client", return_value=None),
+            patch.object(main, "memory_pitches", {pitch["id"]: pitch}),
+            TestClient(main.app) as client,
+        ):
+            response = client.get("/api/leaderboard")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["pitches"], [pitch])
+
+
+class LeaderboardTimeoutTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_supabase_leaderboard_falls_back_without_hanging(self):
+        started = threading.Event()
+        release = threading.Event()
+        pitch = {
+            "id": "memory-case",
+            "verdict": "FUNDED",
+            "valuation": 1,
+        }
+
+        class SlowQuery:
+            def select(self, *_args, **_kwargs):
+                return self
+
+            def eq(self, *_args, **_kwargs):
+                return self
+
+            def order(self, *_args, **_kwargs):
+                return self
+
+            def limit(self, *_args, **_kwargs):
+                return self
+
+            def execute(self):
+                started.set()
+                release.wait(timeout=2)
+                return SimpleNamespace(data=[])
+
+        class SlowClient:
+            def table(self, *_args, **_kwargs):
+                return SlowQuery()
+
+        try:
+            with (
+                patch.object(main, "_supabase_client", return_value=SlowClient()),
+                patch.object(main, "memory_pitches", {pitch["id"]: pitch}),
+                patch.object(main, "LEADERBOARD_TIMEOUT_SECONDS", 0.5),
+                patch.object(main.logger, "exception"),
+            ):
+                started_at = time.monotonic()
+                pitches = await main._load_leaderboard()
+                elapsed = time.monotonic() - started_at
+            self.assertTrue(started.wait(timeout=0.5))
+            self.assertLess(elapsed, 1)
+            self.assertEqual(pitches, [pitch])
+        finally:
+            release.set()
 
 
 if __name__ == "__main__":

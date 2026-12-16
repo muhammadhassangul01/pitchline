@@ -1,5 +1,7 @@
 import asyncio
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from unittest.mock import AsyncMock, patch
 
 import brain.engine as engine
@@ -113,6 +115,8 @@ class AlibiPromptTests(unittest.TestCase):
         self.assertIn("yeah the", SHARK_1_SYSTEM)
         self.assertIn("Special Agent Rostova", SHARK_2_SYSTEM)
         self.assertIn("FBI Counter-Intel", SHARK_2_SYSTEM)
+        self.assertIn("85% clearance or higher", SHARK_2_SYSTEM)
+        self.assertIn("explicitly offer Federal Immunity", SHARK_2_SYSTEM)
         self.assertIn("Never speak as the suspect", SHARK_2_SYSTEM)
         self.assertIn("You're breaking up—speak clearly.", SHARK_2_SYSTEM)
         for prompt in (SHARK_1_SYSTEM, SHARK_2_SYSTEM):
@@ -123,6 +127,22 @@ class AlibiPromptTests(unittest.TestCase):
         self.assertNotIn("$", EVALUATOR_SYSTEM)
         self.assertNotIn("bounty", EVALUATOR_SYSTEM.lower())
         self.assertIn("deal_meter", EVALUATOR_SYSTEM)
+
+
+class ForensicFlagTests(unittest.TestCase):
+    def test_near_identical_flags_are_deduplicated_across_categories(self):
+        state = main._new_state()
+
+        main._append_unique_flag(state, "green_flags", "Badge log matched 11:58 PM")
+        main._append_unique_flag(state, "green_flags", "Badge log matched at 11:58 PM.")
+        main._append_unique_flag(state, "red_flags", "badge log matched 11:58 pm!")
+        main._append_unique_flag(state, "red_flags", "Witness timeline conflicts with the badge log")
+
+        self.assertEqual(state["green_flags"], ["Badge log matched 11:58 PM"])
+        self.assertEqual(
+            state["red_flags"],
+            ["Witness timeline conflicts with the badge log"],
+        )
 
 
 class FinalCardSummaryTests(unittest.TestCase):
@@ -172,6 +192,7 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
         room = main.Room("7499", main._new_state())
         room.state.update(deal_meter=70, valuation=1_000_000, clock_seconds=90)
         events = []
+        broadcasts = []
 
         async def fake_stream(*args, **kwargs):
             yield "Detective Vance's normal streamed reply should be replaced."
@@ -188,6 +209,9 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
         async def no_op(*args, **kwargs):
             return None
 
+        async def capture_broadcast(_room, message):
+            broadcasts.append(message)
+
         with (
             patch.object(main, "stream_shark_reply", fake_stream),
             patch.object(main, "evaluate_turn", fake_evaluate),
@@ -195,7 +219,7 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main, "_broadcast_state", no_op),
             patch.object(main, "_send_simulators", no_op),
             patch.object(main, "_send_relays", send_relays),
-            patch.object(main, "_broadcast", no_op),
+            patch.object(main, "_broadcast", capture_broadcast),
         ):
             await main._record_turn(room, "We have strong retention.", send_voice, None)
             await main._record_turn(room, "And churn keeps falling.", send_voice, None)
@@ -233,7 +257,12 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(room.state["active_shark"], 2)
         self.assertTrue(room.state["takeover_logged"])
-        self.assertTrue(room.state["elena_offer_made"])
+        self.assertFalse(room.state["elena_offer_made"])
+        self.assertEqual(
+            sum(alert["level"] == "takeover" for alert in room.state["alerts"]),
+            1,
+        )
+        self.assertFalse(any(message.get("type") == "alert" for message in broadcasts))
 
     async def test_rostova_immunity_acceptance_skips_stream_and_closes_case(self):
         room = main.Room("7488", main._new_state())
@@ -262,6 +291,117 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
             "deal_closed",
             closing_line_override=main.ROSTOVA_DEAL_CLOSING_LINE,
         )
+
+    async def test_rostova_offer_is_recorded_only_after_explicit_immunity_offer(self):
+        room = main.Room("7487", main._new_state())
+        room.state.update(
+            active_shark=2,
+            deal_meter=85,
+            clock_seconds=60,
+            status="live",
+        )
+
+        async def fake_stream(*_args, **_kwargs):
+            yield (
+                "Your alibi holds up. I'm putting Federal Immunity on the table "
+                "right now—do you accept?"
+            )
+
+        async def fake_evaluate(*_args, **_kwargs):
+            return _evaluation(valuation_delta=0)
+
+        async def no_op(*_args, **_kwargs):
+            return None
+
+        with (
+            patch.object(main, "stream_shark_reply", fake_stream),
+            patch.object(main, "evaluate_turn", fake_evaluate),
+            patch.object(main, "_start_clock", new=lambda _room: None),
+            patch.object(main, "_broadcast_state", no_op),
+            patch.object(main, "_send_simulators", no_op),
+            patch.object(main, "_send_relays", no_op),
+            patch.object(main, "_broadcast", no_op),
+        ):
+            await main._record_turn(
+                room,
+                "The witness and access record confirm my timeline.",
+                AsyncMock(),
+                None,
+            )
+
+        self.assertTrue(room.state["elena_offer_made"])
+
+    async def test_clearance_at_100_closes_case_with_rostova_disposition(self):
+        room = main.Room("7489", main._new_state())
+        room.state.update(active_shark=1, deal_meter=75, clock_seconds=60, status="live")
+        finish = AsyncMock()
+
+        async def fake_stream(*_args, **_kwargs):
+            yield "A normal reply should not be needed."
+
+        async def fake_evaluate(*_args, **_kwargs):
+            return _evaluation(deal_meter_delta=25, valuation_delta=0)
+
+        async def no_op(*_args, **_kwargs):
+            return None
+
+        with (
+            patch.object(main, "stream_shark_reply", fake_stream),
+            patch.object(main, "evaluate_turn", fake_evaluate),
+            patch.object(main, "_start_clock", new=lambda _room: None),
+            patch.object(main, "_broadcast_state", no_op),
+            patch.object(main, "_send_simulators", no_op),
+            patch.object(main, "_send_relays", no_op),
+            patch.object(main, "_broadcast", no_op),
+            patch.object(main, "_finish_room", finish),
+        ):
+            await main._record_turn(
+                room,
+                "The badge record confirms my timeline.",
+                AsyncMock(),
+                None,
+            )
+
+        self.assertEqual(room.state["deal_meter"], 100)
+        self.assertTrue(room.state["deal_closed"])
+        self.assertEqual(room.state["active_shark"], 2)
+        finish.assert_awaited_once_with(room, "deal_closed")
+
+    async def test_evaluator_failure_is_stdout_only_and_not_broadcast(self):
+        room = main.Room("7490", main._new_state())
+        room.state["status"] = "live"
+        output = StringIO()
+
+        async def fake_stream(*_args, **_kwargs):
+            yield "Let's check that timeline."
+
+        async def failed_evaluation(*_args, **_kwargs):
+            raise TimeoutError("Gemini request timed out")
+
+        async def no_op(*_args, **_kwargs):
+            return None
+
+        with (
+            redirect_stdout(output),
+            patch.object(main, "stream_shark_reply", fake_stream),
+            patch.object(main, "evaluate_turn", failed_evaluation),
+            patch.object(main, "_start_clock", new=lambda _room: None),
+            patch.object(main, "_broadcast_state", no_op),
+            patch.object(main, "_send_simulators", no_op),
+            patch.object(main, "_send_relays", no_op),
+            patch.object(main, "_broadcast", no_op),
+            patch.object(main, "_notify", new_callable=AsyncMock) as notify,
+        ):
+            await main._record_turn(
+                room,
+                "The witness confirms where I was.",
+                AsyncMock(),
+                None,
+            )
+
+        self.assertIn("[WARNING] Forensic evaluator failed", output.getvalue())
+        self.assertNotIn("Forensic scoring is temporarily unavailable", output.getvalue())
+        notify.assert_not_awaited()
 
     async def test_silence_jab_waits_six_seconds_and_is_capped_at_two(self):
         room = main.Room("7477", main._new_state())

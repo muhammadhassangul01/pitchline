@@ -319,6 +319,12 @@ async def stream_shark_reply(
             f"\nAlibi Clearance: {deal_meter}/100."
             f"\nClock remaining: {clock_seconds} seconds."
         )
+        if active_shark == 2 and deal_meter >= 85:
+            system_prompt += (
+                "\nIMMUNITY OFFER REQUIRED NOW: Stop rechecking settled evidence. "
+                "Say: \"Your alibi holds up. I'm putting Federal Immunity on the table "
+                "right now—do you accept?\" Do not continue grilling in circles."
+            )
     if interrupted_utterance:
         system_prompt += (
             "\nThe caller interrupted your exact words: "
@@ -543,11 +549,11 @@ async def evaluate_turn(
         if not response.text:
             raise ValueError("Gemini returned an empty evaluation")
         return EvalResult.model_validate_json(response.text)
-    except Exception:
-        logger.exception(
-            "Gemini model %s evaluation failed; falling back to Cerebras %s",
-            EVALUATOR_MODEL,
-            SHARK_MODEL,
+    except Exception as error:
+        print(
+            f"[WARNING] Gemini evaluator failed; using Cerebras fallback "
+            f"({type(error).__name__}).",
+            flush=True,
         )
 
     try:
@@ -573,6 +579,10 @@ async def evaluate_turn(
         if not content:
             raise ValueError("Cerebras returned an empty evaluation")
         return EvalResult.model_validate_json(content)
-    except Exception:
-        logger.exception("Cerebras evaluation fallback failed using model %s", SHARK_MODEL)
+    except Exception as error:
+        print(
+            f"[WARNING] Cerebras evaluator fallback failed "
+            f"({type(error).__name__}).",
+            flush=True,
+        )
         raise

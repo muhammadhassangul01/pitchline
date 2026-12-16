@@ -257,6 +257,46 @@ class StreamSharkReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("$", messages[0]["content"])
         self.assertEqual(sum(message["content"] == "My neighbor saw me." for message in messages), 1)
 
+    async def test_rostova_gets_a_deterministic_immunity_offer_directive_at_85(self):
+        requests = []
+
+        async def create(**kwargs):
+            requests.append(kwargs)
+
+            async def chunks():
+                yield SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(content="Your alibi holds up. Do you accept?")
+                        )
+                    ]
+                )
+
+            return chunks()
+
+        client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+        with patch.object(engine, "_shark_client", return_value=client):
+            reply = "".join(
+                [
+                    token
+                    async for token in engine.stream_shark_reply(
+                        [],
+                        "The witness confirms my timeline.",
+                        active_shark=2,
+                        deal_meter=85,
+                        clock_seconds=30,
+                    )
+                ]
+            )
+
+        self.assertIn("Do you accept?", reply)
+        prompt = requests[0]["messages"][0]["content"]
+        self.assertIn("85% clearance or higher", prompt)
+        self.assertIn("IMMUNITY OFFER REQUIRED NOW", prompt)
+        self.assertIn("Federal Immunity on the table", prompt)
+
     async def test_one_or_two_word_fragment_gets_a_deterministic_clarification(self):
         with patch.object(
             engine,
