@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import threading
 from collections import OrderedDict
 from functools import lru_cache
@@ -9,11 +10,21 @@ from typing import Any
 from supabase import Client
 from tac.context.memory import MemoryClient
 
-from brain.engine import format_spoken_currency, normalize_spoken_currency
-
 logger = logging.getLogger(__name__)
 MEMORY_CACHE_SIZE = 128
 MEMORY_RETRIEVAL_TIMEOUT_SECONDS = 0.8
+_FINANCIAL_MEMORY = re.compile(
+    r"\b(?:bounty|valuation|exposure)\b|\$\s*\d|"
+    r"\b\d[\d,]*(?:\.\d+)?\s*(?:dollars?|bucks?)\b|"
+    r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|"
+    r"eighty|ninety|hundred|thousand|million|billion)"
+    r"(?:[\s-]+(?:one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|"
+    r"eighty|ninety|hundred|thousand|million|billion))*"
+    r"\s+(?:dollars?|bucks?)\b",
+    re.IGNORECASE,
+)
 _memory_cache: OrderedDict[str, str] = OrderedDict()
 _memory_cache_lock = threading.RLock()
 
@@ -54,19 +65,44 @@ def _configured_memory_client() -> MemoryClient | None:
 def _format_memory(items: list[Any]) -> str | None:
     memories = list(
         dict.fromkeys(
-            normalize_spoken_currency(" ".join(str(item.content).split()))
+            _sanitize_memory(" ".join(str(item.content).split()))
             for item in items
             if getattr(item, "content", None)
         )
     )
+    memories = [memory for memory in memories if memory]
     if not memories:
         return None
     return " ".join(memories[:3])[:1_000]
 
 
+def _sanitize_memory(memory: str) -> str:
+    sentences = re.split(r"(?<=[.!?])\s+", " ".join(memory.split()))
+    return " ".join(
+        sentence for sentence in sentences if not _FINANCIAL_MEMORY.search(sentence)
+    )
+
+
 def _merge_memories(*memories: str | None) -> str | None:
-    merged = list(dict.fromkeys(memory.strip() for memory in memories if memory and memory.strip()))
+    merged = list(
+        dict.fromkeys(
+            _sanitize_memory(memory.strip())
+            for memory in memories
+            if memory and memory.strip()
+        )
+    )
+    merged = [memory for memory in merged if memory]
     return " ".join(merged)[:1_000] or None
+
+
+def format_repeat_suspect_memory(memory: str | None) -> str | None:
+    if not memory:
+        return None
+    sanitized_memory = _sanitize_memory(memory[:900])
+    return (
+        f"RETURNING SUSPECT: This phone number has prior ALIBI case history. "
+        f"{sanitized_memory}"
+    )
 
 
 async def _twilio_memory(caller_id: str) -> str | None:
@@ -83,7 +119,10 @@ async def _twilio_memory(caller_id: str) -> str | None:
     memories = await asyncio.wait_for(
         client.retrieve_memory(
             profile_id=lookup.profiles[0],
-            query="Previous startup pitches, valuations, and investor verdicts",
+            query=(
+                "Prior ALIBI case accounts, alibis, contradictions, clearances, "
+                "and federal case dispositions"
+            ),
             observations_limit=10,
             summaries_limit=5,
             communications_limit=0,
@@ -116,19 +155,19 @@ def remember_caller_memory(caller_id: str | None, memory: str) -> None:
 def _supabase_memory(caller_id: str, client: Client) -> str | None:
     result = (
         client.table("pitches")
-        .select("caller_memory,startup_summary,valuation,verdict,created_at")
+        .select("caller_memory,startup_summary,verdict,created_at")
         .eq("caller_phone", caller_id)
         .order("created_at", desc=True)
         .limit(3)
         .execute()
     )
     memories = [
-        normalize_spoken_currency(row.get("caller_memory"))
+        _sanitize_memory(row.get("caller_memory"))
         if row.get("caller_memory")
         else (
-            f"Previous pitch: {row['startup_summary']} "
-            f"Valuation: {format_spoken_currency(int(row['valuation']))}. "
-            f"Verdict: {row['verdict']}."
+            f"Previous case account: {row['startup_summary']} "
+            f"Case disposition: "
+            f"{'CLEARED' if row['verdict'] == 'FUNDED' else 'ARREST WARRANT ISSUED'}."
         )
         for row in result.data or []
     ]

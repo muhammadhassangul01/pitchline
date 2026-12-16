@@ -18,7 +18,7 @@ class TwiMLTests(unittest.TestCase):
                 {
                     "TWILIO_AUTH_TOKEN": "",
                     "TWILIO_INTERRUPT_SENSITIVITY": "high",
-                    "VICTOR_WELCOME_GREETING": "Victor welcomes the founder.",
+                    "VICTOR_WELCOME_GREETING": "Detective Vance is on the wire.",
                 },
             ),
         ):
@@ -30,7 +30,10 @@ class TwiMLTests(unittest.TestCase):
         self.assertEqual(relay.attrib["url"], "ws://testserver/ws/twilio")
         self.assertEqual(relay.attrib["interruptible"], "true")
         self.assertEqual(relay.attrib["interruptSensitivity"], "high")
-        self.assertEqual(relay.attrib["welcomeGreeting"], "Victor welcomes the founder.")
+        self.assertEqual(
+            relay.attrib["welcomeGreeting"],
+            "Detective Vance is on the wire.",
+        )
 
     def test_twiml_rejects_bad_signatures_and_accepts_a_valid_signature(self):
         params = {"CallSid": "CA123", "From": "+15551234567"}

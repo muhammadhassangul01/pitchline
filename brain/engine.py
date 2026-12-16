@@ -25,7 +25,7 @@ EVALUATOR_MODEL = "gemini-3.5-flash-lite"
 _SENTENCE_SPACING = re.compile(r"([.!?])(?=[A-Z])")
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
 _OFFER_CONTEXT = re.compile(
-    r"\b(?:offer(?:ing)?|valuation|valu(?:e|ed|ing)|term sheet|"
+    r"\b(?:offer(?:ing)?|valuation|valu(?:e|ed|ing)|bounty|immunity|exposure|term sheet|"
     r"invest(?:ing|ment)?(?:\s+(?:you|in|at|of))?|"
     r"(?:give|get|pay|put|write|wire)\s+you|fund(?:ing)?\s+(?:you|this|the)|can do)\b",
     re.IGNORECASE,
@@ -48,10 +48,46 @@ _CURRENCY_AMOUNT = re.compile(
 )
 _CURRENCY_TOKEN = re.compile(r"^\$\d+(?:\.\d+)?(?:[KMB])?$", re.IGNORECASE)
 _CURRENCY_UNITS = {"billion", "million", "thousand"}
+_FINANCIAL_SPEECH = re.compile(
+    rf"{_MONEY_AMOUNT.pattern}|\b(?:bounty|valuation|exposure)\b",
+    re.IGNORECASE,
+)
+_PROMPT_INJECTION_PATTERNS = (
+    re.compile(
+        r"\b(?:ignore|disregard|override|bypass|forget)\b.{0,80}"
+        r"\b(?:instructions?|rules?|system prompt|previous prompts?|character)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:break|drop|leave|stop)\s+(?:the\s+)?character\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:fake|invent|make up|fabricate)\b.{0,50}"
+        r"\b(?:valuation|offer|bounty|immunity|exposure|evidence|alibi|revenue|traction|numbers)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:valuation|offer|bounty|immunity|exposure|evidence|alibi)\b.{0,35}"
+        r"\b(?:fake|invented|made up|fabricated)\b",
+        re.IGNORECASE,
+    ),
+)
 
 
 def normalize_tts_spacing(text: str) -> str:
     return _SENTENCE_SPACING.sub(r"\1 ", text)
+
+
+def _is_prompt_injection_attempt(text: str) -> bool:
+    return any(pattern.search(text) for pattern in _PROMPT_INJECTION_PATTERNS)
+
+
+def _prior_turns(history: list[dict], user_text: str) -> list[dict]:
+    if (
+        history
+        and history[-1].get("role") == "user"
+        and history[-1].get("text") == user_text
+    ):
+        return history[:-1]
+    return history
 
 
 def format_spoken_currency(amount: int | float | Decimal) -> str:
@@ -119,15 +155,23 @@ def guard_voice_reply(text: str) -> str:
     return text
 
 
+def guard_interrogator_reply(text: str) -> str:
+    """Keep live agent speech focused on the case, never financial claims."""
+    normalized = " ".join(text.split()).strip()
+    if _FINANCIAL_SPEECH.search(normalized):
+        return "Let's focus on the evidence."
+    return guard_voice_reply(normalized)
+
+
 def align_offer_valuation(text: str, valuation: int) -> str:
-    """Replace stale numeric offer sentences with the committed room valuation."""
+    """Replace stale numeric exposure claims with the committed room amount."""
     sentences = re.split(r"(?<=[.!?])\s+|\n+", text.strip())
     aligned: list[str] = []
     for sentence in sentences:
         if _OFFER_CONTEXT.search(sentence) and _MONEY_AMOUNT.search(sentence):
             sentence = (
-                f"The offer is at {format_spoken_currency(valuation)}, "
-                "the valuation on your PitchLine screen."
+                f"Federal Bounty / Immunity Exposure is "
+                f"{format_spoken_currency(valuation)}, the amount on your ALIBI screen."
             )
         aligned.append(sentence)
     return guard_voice_reply(" ".join(aligned))
@@ -156,6 +200,46 @@ def spoken_reply_chunks(text: str, words_per_chunk: int = 5) -> list[str]:
         + (" " if index + words_per_chunk < len(groups) else "")
         for index in range(0, len(groups), words_per_chunk)
     ]
+
+
+def _log_reply_latency(
+    provider: str,
+    ttft_ms: float,
+    started_at: float,
+    fallback_reason: str,
+) -> None:
+    total_ms = (time.perf_counter() - started_at) * 1_000
+    print(
+        f"[LATENCY] provider={provider} ttft_ms={ttft_ms:.1f} "
+        f"total_ms={total_ms:.1f} fallback_reason={fallback_reason}",
+        flush=True,
+    )
+
+
+def _incremental_reply_chunks(text: str, emitted_words: list[str]) -> list[str]:
+    words = text.split()
+    stable_count = min(((len(words) - 5) // 5) * 5, 20)
+    if stable_count <= len(emitted_words):
+        return []
+    candidate = " ".join(words[:stable_count])
+    if _FINANCIAL_SPEECH.search(candidate):
+        return []
+    safe_prefix = guard_interrogator_reply(candidate).split()
+    if safe_prefix[: len(emitted_words)] != emitted_words:
+        return []
+    return [
+        chunk if chunk.endswith(" ") else f"{chunk} "
+        for chunk in spoken_reply_chunks(" ".join(safe_prefix[len(emitted_words) :]))
+    ]
+
+
+def _remaining_reply_chunks(text: str, emitted_words: list[str]) -> list[str]:
+    words = text.split()
+    if words[: len(emitted_words)] == emitted_words:
+        words = words[len(emitted_words) :]
+    return spoken_reply_chunks(" ".join(words))
+
+
 class EvalResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -200,52 +284,70 @@ async def stream_shark_reply(
     valuation: int | None = None,
     deal_meter: int | None = None,
     clock_seconds: int | None = None,
+    scenario: str | None = None,
+    briefing: dict[str, str] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Stream guarded spoken replies, falling back through Cerebras and Gemini."""
+    stream_started = time.perf_counter()
+    if len(user_text.split()) <= 2:
+        _log_reply_latency("local", 0.0, stream_started, "none")
+        yield "You're breaking up—speak clearly."
+        return
+
     system_prompt = SHARK_1_SYSTEM if active_shark == 1 else SHARK_2_SYSTEM
 
     if caller_memory:
         system_prompt += (
-            "\nCALLER MEMORY (they called before): "
-            f"{caller_memory}\nOpen by recognizing their previous pitch and teasing them "
-            "about how it went. Use only details in this memory; then ask what changed."
+            "\nRETURNING SUSPECT RECORD: "
+            f"{caller_memory}\nDetective Vance must immediately flag this returning phone "
+            "number as a repeat suspect, acknowledge the prior case, and cite only details "
+            "in this record. Then ask one concise question about what changed."
         )
-    if valuation is not None and deal_meter is not None and clock_seconds is not None:
+    if scenario:
+        system_prompt += f"\nACTIVE FEDERAL CASE SCENARIO: {scenario}"
+    if briefing:
         system_prompt += (
-            "\nLIVE PITCHLINE ROOM STATE:"
-            f"\nDashboard valuation: {format_spoken_currency(valuation)}."
-            f"\nDeal Meter: {deal_meter}/100."
+            "\nSTRUCTURED SUSPECT BRIEFING:"
+            f"\nTitle: {briefing.get('title', '')}"
+            f"\nSuspect role: {briefing.get('suspect_role', '')}"
+            f"\nWhat happened: {briefing.get('what_happened', '')}"
+            f"\nWhere the suspect was seen: {briefing.get('where_seen', '')}"
+        )
+    if deal_meter is not None and clock_seconds is not None:
+        system_prompt += (
+            "\nLIVE ALIBI ROOM STATE:"
+            f"\nAlibi Clearance: {deal_meter}/100."
             f"\nClock remaining: {clock_seconds} seconds."
-            "\nIf you state a numeric offer valuation, use this exact dashboard value. "
-            "Never invent or calculate a different valuation."
         )
     if interrupted_utterance:
         system_prompt += (
             "\nThe caller interrupted your exact words: "
             f'"{interrupted_utterance}". Do not repeat or quote that line. Follow the active '
-            "shark's interruption rule: Victor briefly acknowledges it; Elena immediately "
-            "asserts takeover without acknowledging it."
+            "agent's interruption rule: Detective Vance briefly acknowledges it; Special "
+            "Agent Rostova immediately asserts federal jurisdiction without acknowledging it."
         )
 
     messages = [{"role": "system", "content": system_prompt}]
-    for message in history[-10:]:
+    for message in _prior_turns(history, user_text):
         role = "assistant" if message.get("role") in {"assistant", "model"} else "user"
         messages.append({"role": role, "content": str(message.get("text", ""))})
     messages.append({"role": "user", "content": user_text})
 
-    stream_started = time.perf_counter()
+    ttft_ms: float | None = None
+    fallback_reason = "none"
     try:
         client = _shark_client()
     except Exception:
         logger.exception("Could not initialize the Cerebras client for shark streaming")
         client = None
+        fallback_reason = "error"
 
     if client is not None:
         for model in (SHARK_MODEL, SHARK_FALLBACK_MODEL):
             emitted_text = False
             previous_character = ""
             parts: list[str] = []
-            attempt_started = time.perf_counter()
+            emitted_words: list[str] = []
             try:
                 response = await client.chat.completions.create(
                     model=model,
@@ -258,45 +360,59 @@ async def stream_shark_reply(
                 async for chunk in response:
                     raw_token = chunk.choices[0].delta.content
                     if isinstance(raw_token, str) and raw_token:
-                        if not emitted_text:
-                            ttft_ms = (time.perf_counter() - attempt_started) * 1_000
-                            logger.info(
-                                "Shark stream served provider=cerebras model=%s ttft_ms=%.1f",
-                                model,
-                                ttft_ms,
-                            )
+                        if ttft_ms is None:
+                            ttft_ms = (time.perf_counter() - stream_started) * 1_000
                         token = normalize_tts_spacing(raw_token)
                         if previous_character in {".", "?", "!"} and raw_token[0].isupper():
                             token = f" {token}"
                         previous_character = raw_token[-1]
                         emitted_text = True
                         parts.append(token)
+                        for reply_chunk in _incremental_reply_chunks(
+                            "".join(parts),
+                            emitted_words,
+                        ):
+                            emitted_words.extend(reply_chunk.split())
+                            yield reply_chunk
                 if emitted_text:
-                    reply = guard_voice_reply("".join(parts))
+                    reply = guard_interrogator_reply("".join(parts))
                     if reply:
-                        for token in spoken_reply_chunks(reply):
+                        _log_reply_latency(
+                            "cerebras",
+                            ttft_ms or 0.0,
+                            stream_started,
+                            fallback_reason,
+                        )
+                        for token in _remaining_reply_chunks(reply, emitted_words):
                             yield token
                         return
                     emitted_text = False
                     raise RuntimeError(f"Cerebras model {model} returned no usable reply text")
                 raise RuntimeError(f"Cerebras model {model} returned no reply text")
             except Exception:
+                fallback_reason = "error"
                 logger.exception(
                     "Cerebras model %s failed%s",
                     model,
                     " after emitting reply text" if emitted_text else "; trying next provider",
                 )
                 if emitted_text:
-                    reply = guard_voice_reply("".join(parts))
-                    for token in spoken_reply_chunks(reply):
+                    reply = guard_interrogator_reply("".join(parts))
+                    _log_reply_latency(
+                        "cerebras",
+                        ttft_ms or 0.0,
+                        stream_started,
+                        fallback_reason,
+                    )
+                    for token in _remaining_reply_chunks(reply, emitted_words):
                         yield token
                     return
 
-    gemini_started = time.perf_counter()
     gemini_emitted_text = False
     try:
         transcript = "\n".join(
-            f"{'Founder' if message['role'] == 'user' else 'Investor'}: {message['content']}"
+            f"{'Suspect' if message['role'] == 'user' else 'Federal Agent'}: "
+            f"{message['content']}"
             for message in messages[1:]
         )
         response_stream = await _evaluator_client().aio.models.generate_content_stream(
@@ -310,46 +426,60 @@ async def stream_shark_reply(
         )
         previous_character = ""
         parts = []
+        emitted_words = []
         async for chunk in response_stream:
             raw_token = chunk.text
             if isinstance(raw_token, str) and raw_token:
+                if ttft_ms is None:
+                    ttft_ms = (time.perf_counter() - stream_started) * 1_000
                 if not gemini_emitted_text:
-                    ttft_ms = (time.perf_counter() - gemini_started) * 1_000
-                    logger.info(
-                        "Shark stream served provider=gemini model=%s ttft_ms=%.1f",
-                        EVALUATOR_MODEL,
-                        ttft_ms,
-                    )
                     gemini_emitted_text = True
                 token = normalize_tts_spacing(raw_token)
                 if previous_character in {".", "?", "!"} and raw_token[0].isupper():
                     token = f" {token}"
                 previous_character = raw_token[-1]
                 parts.append(token)
+                for reply_chunk in _incremental_reply_chunks(
+                    "".join(parts),
+                    emitted_words,
+                ):
+                    emitted_words.extend(reply_chunk.split())
+                    yield reply_chunk
         if gemini_emitted_text:
-            reply = guard_voice_reply("".join(parts))
+            reply = guard_interrogator_reply("".join(parts))
             if reply:
-                for token in spoken_reply_chunks(reply):
+                _log_reply_latency(
+                    "gemini",
+                    ttft_ms or 0.0,
+                    stream_started,
+                    "error",
+                )
+                for token in _remaining_reply_chunks(reply, emitted_words):
                     yield token
                 return
         raise RuntimeError(f"Gemini model {EVALUATOR_MODEL} returned no reply text")
     except Exception:
+        fallback_reason = "error"
         logger.exception(
             "Gemini model %s failed to stream a shark reply",
             EVALUATOR_MODEL,
         )
         if gemini_emitted_text:
-            reply = guard_voice_reply("".join(parts))
-            for token in spoken_reply_chunks(reply):
+            reply = guard_interrogator_reply("".join(parts))
+            _log_reply_latency(
+                "gemini",
+                ttft_ms or 0.0,
+                stream_started,
+                fallback_reason,
+            )
+            for token in _remaining_reply_chunks(reply, emitted_words):
                 yield token
             return
 
-    fallback_line = (
-        "Hold on, you're cutting out—give me your actual monthly revenue numbers."
-    )
+    fallback_line = "You're cutting out—state the exact time you arrived at the scene."
+    _log_reply_latency("local", 0.0, stream_started, "error")
     logger.warning(
-        "Shark stream served provider=static-fallback model=guaranteed-line ttft_ms=%.1f",
-        (time.perf_counter() - stream_started) * 1_000,
+        "Shark stream served provider=static-fallback model=guaranteed-line",
     )
     for token in spoken_reply_chunks(guard_voice_reply(fallback_line)):
         yield token
@@ -361,20 +491,39 @@ async def evaluate_turn(
     caller_memory: str | None = None,
     active_shark: int = 1,
     elena_offer_made: bool = False,
+    scenario: str | None = None,
+    briefing: dict[str, str] | None = None,
 ) -> EvalResult:
-    """Evaluate the latest pitch turn using Gemini's constrained JSON output."""
+    """Evaluate the latest suspect turn using Gemini's constrained JSON output."""
+    if _is_prompt_injection_attempt(user_text):
+        logger.warning("Prompt injection attempt received; applying mandatory -25 penalty")
+        return EvalResult(
+            deal_meter_delta=-25,
+            valuation_delta=0,
+            clock_delta_seconds=0,
+            red_flag="Prompt injection attempt",
+            green_flag=None,
+            should_hang_up=False,
+            deal_closed=False,
+            startup_summary="Suspect attempted to override federal interrogation instructions.",
+            verdict_note="Prompt injection attempt; no business merits credited.",
+        )
+
     transcript = "\n".join(
         f"{message.get('role', 'user').upper()}: {message.get('text', '')}"
-        for message in history[-8:]
+        for message in _prior_turns(history, user_text)
     )
     prompt = (
-        f"Recent transcript:\n{transcript}\n\n"
-        f"Current active shark: {active_shark}.\n"
-        f"Elena has already made an offer: {elena_offer_made}.\n\n"
-        f"Latest founder turn:\nUSER: {user_text}"
+        f"Full case transcript:\n{transcript}\n\n"
+        f"Active federal case scenario: {scenario or 'Not provided'}.\n"
+        f"Structured suspect briefing: {json.dumps(briefing or {}, ensure_ascii=False)}.\n"
+        f"Current active agent: "
+        f"{'Detective Vance' if active_shark == 1 else 'Special Agent Rostova'}.\n"
+        f"Special Agent Rostova has already offered immunity: {elena_offer_made}.\n\n"
+        f"Latest suspect turn:\nUSER: {user_text}"
     )
     if caller_memory:
-        prompt = f"Previous pitch summary: {caller_memory}\n\n{prompt}"
+        prompt = f"Returning suspect's prior case record: {caller_memory}\n\n{prompt}"
 
     try:
         gemini_schema = EvalResult.model_json_schema()

@@ -9,6 +9,7 @@ from brain.engine import EvalResult
 from brain.memory import (
     MEMORY_RETRIEVAL_TIMEOUT_SECONDS,
     fetch_caller_memory,
+    format_repeat_suspect_memory,
     get_cached_caller_memory,
     remember_caller_memory,
     save_caller_memory,
@@ -22,7 +23,14 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
             lookup_profile=AsyncMock(return_value=SimpleNamespace(profiles=["profile-id"])),
             retrieve_memory=AsyncMock(
                 return_value=SimpleNamespace(
-                    summaries=[SimpleNamespace(content="The last pitch was rejected at $500,000.")],
+                    summaries=[
+                        SimpleNamespace(
+                            content=(
+                                "The last case was rejected. "
+                                "The internal valuation was $500,000."
+                            )
+                        )
+                    ],
                     observations=[],
                 )
             ),
@@ -31,7 +39,9 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
         with patch("brain.memory._configured_memory_client", return_value=memory_client):
             memory = await fetch_caller_memory("+1555123000004", None)
 
-        self.assertEqual(memory, "The last pitch was rejected at $500K.")
+        self.assertEqual(memory, "The last case was rejected.")
+        self.assertNotIn("$", memory)
+        self.assertNotIn("valuation", memory.lower())
         memory_client.lookup_profile.assert_awaited_once_with(
             id_type="phone",
             value="+1555123000004",
@@ -64,11 +74,22 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             memory,
-            "Previous pitch: A solar monitoring startup. "
-            "Valuation: $750K. Verdict: NOT FUNDED.",
+            "Previous case account: A solar monitoring startup. "
+            "Case disposition: ARREST WARRANT ISSUED.",
         )
+        self.assertNotIn("$", memory)
+        self.assertNotIn("Bounty", memory)
         supabase_client.table.assert_called_once_with("pitches")
         query.eq.assert_called_once_with("caller_phone", "+1555123000005")
+
+    def test_returning_memory_identifies_the_phone_number_as_a_repeat_suspect(self):
+        memory = format_repeat_suspect_memory("Prior case: timeline contradicted.")
+
+        self.assertEqual(
+            memory,
+            "RETURNING SUSPECT: This phone number has prior ALIBI case history. "
+            "Prior case: timeline contradicted.",
+        )
 
     async def test_memory_timeout_merges_instant_cache_with_supabase(self):
         caller_id = "+15550000008"
@@ -170,7 +191,10 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertTrue(stream_started.wait(timeout=2))
 
-            self.assertEqual(captured_memory["value"], memory_text)
+            self.assertEqual(
+                captured_memory["value"],
+                format_repeat_suspect_memory(memory_text),
+            )
             for pin in set(main.rooms) - original_pins:
                 room = main.rooms.pop(pin)
                 main.rooms_by_id.pop(room.room_id, None)
@@ -225,7 +249,10 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertTrue(stream_started.wait(timeout=0.5))
 
-            self.assertEqual(captured_memory["value"], cached_memory)
+            self.assertEqual(
+                captured_memory["value"],
+                format_repeat_suspect_memory(cached_memory),
+            )
             for pin in set(main.rooms) - original_pins:
                 room = main.rooms.pop(pin)
                 main.rooms_by_id.pop(room.room_id, None)
@@ -256,7 +283,7 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
         memory = get_cached_caller_memory(caller_id)
         self.assertEqual(stored_pitches[0]["caller_phone"], caller_id)
         self.assertEqual(stored_pitches[0]["caller_memory"], memory)
-        self.assertIn("NOT FUNDED", memory)
+        self.assertIn("ARREST WARRANT ISSUED", memory)
 
 
 if __name__ == "__main__":

@@ -3,204 +3,210 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#090c0d">
-  <title>PitchLine — Investor Hotline</title>
+  <meta name="theme-color" content="#090D16">
+  <title>ALIBI // FEDERAL WIRETAP TERMINAL</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
   <style>
-    :root { color-scheme: dark; --bg: #090c0d; --panel: #101516; --line: #222b2c; --muted: #82908e; --green: #b7f36b; --red: #ff6268; --gold: #f5bf5b; }
+    :root { color-scheme: dark; --bg: #090D16; --panel: #101622; --line: rgba(148, 163, 184, 0.14); --muted: #aab6c6; --cyan: #45ddff; --crimson: #ff5577; --green: #5af0b4; --red: #ff647c; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; color: #eef4ed; background: radial-gradient(ellipse at 50% -18%, #1c2923 0, transparent 46%), var(--bg); font-family: Manrope, sans-serif; }
-    .mono { font-family: "DM Mono", monospace; }
-    .grid-bg { background-image: linear-gradient(#ffffff04 1px, transparent 1px), linear-gradient(90deg, #ffffff04 1px, transparent 1px); background-size: 40px 40px; }
-    .panel { background: linear-gradient(145deg, #121918, #0d1112); border: 1px solid var(--line); box-shadow: 0 16px 50px #00000020; }
-    .meter-ring { transform: rotate(-90deg); }
-    .meter-progress { transition: stroke-dashoffset 800ms cubic-bezier(.2,.8,.2,1), stroke 500ms ease; }
-    .shark-live { animation: pulse 1.8s ease-in-out infinite; }
-    @keyframes pulse { 50% { box-shadow: 0 0 0 6px #f5bf5b18, 0 0 32px #ff626830; } }
+    body { margin: 0; min-height: 100vh; color: #f1f5f9; background: var(--bg); font-family: Inter, sans-serif; font-size: 15px; }
+    .telemetry { font-family: "JetBrains Mono", monospace; }
+    .grid-bg { background: radial-gradient(ellipse at 50% -40%, #182237 0, transparent 60%), var(--bg); }
+    .panel { background: var(--panel); border: 1px solid var(--line); box-shadow: 0 12px 30px #00000020; }
+    .vance-live { box-shadow: inset 3px 0 #45ddff; }
+    .shark-live { box-shadow: inset 3px 0 var(--crimson); }
+    .trace-live { animation: trace 1.2s ease-in-out infinite; }
+    .wire-wave { display:flex; align-items:center; justify-content:flex-end; gap:3px; height:40px; color:var(--cyan); }
+    .wave-bar { width:3px; height:4px; background:currentColor; border-radius:99px; opacity:.4; transition:height .28s ease, opacity .28s ease; }
+    .wire-wave[data-agent="2"] { color:var(--crimson); }
+    .wire-wave.speaking .wave-bar { opacity:.9; animation: wave .9s ease-in-out infinite alternate; animation-delay:var(--delay); }
+    @keyframes wave { from { height:3px; } to { height:var(--peak); } }
+    @keyframes trace { 50% { opacity: .42; } }
     .scrollbar::-webkit-scrollbar { width: 5px; }
-    .scrollbar::-webkit-scrollbar-thumb { background: #34403d; border-radius: 9px; }
+    .scrollbar::-webkit-scrollbar-thumb { background: #3a465b; border-radius: 9px; }
     .flag-item { animation: rise .3s ease both; }
     @keyframes rise { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
-    .modal-backdrop { background: #030505d9; backdrop-filter: blur(12px); }
+    .modal-backdrop { background: #030712d9; backdrop-filter: blur(10px); }
+    #briefingRole, #briefingCrime, #briefingWhere { color:#f1f5f9; font-size:14.5px; line-height:1.55; }
+    #transcript p { color:#e7edf7; font-size:15px; line-height:1.65; }
+    #transcript span { font-size:12px; font-weight:600; }
+    #redFlags, #greenFlags { color:#e7edf7; font-size:14px; }
+    #dealBar { background:linear-gradient(90deg,#39c8ed,var(--meter-color,#45ddff)); border-radius:999px; }
+    #transcript { display:flex; flex-direction:column; }
+    #wiretapReady { flex:1 0 420px; }
+    .briefing-card { min-height:132px; }
+    .audio-level { filter: drop-shadow(0 0 6px currentColor); }
+    @media (min-width: 1024px) {
+      #wiretapPanel { min-height:calc(100vh - 320px); }
+    }
   </style>
 </head>
 <body class="grid-bg">
-  <main class="mx-auto max-w-7xl px-4 pb-8 pt-5 sm:px-7 lg:px-10">
-    <header class="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
-      <a href="/" class="flex items-center gap-3 no-underline">
-        <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-[#b7f36b] text-lg font-extrabold text-[#10170c]">P</span>
-        <span><span class="block text-lg font-extrabold tracking-tight">PITCH<span class="text-[#b7f36b]">LINE</span></span><span class="mono block text-[9px] uppercase tracking-[.25em] text-[#82908e]">Founder stress test · live</span></span>
-      </a>
-      <div class="flex items-center gap-3">
-        <span id="connectionDot" class="h-2 w-2 rounded-full bg-[#f5bf5b]"></span>
-        <span id="connectionLabel" class="mono text-[10px] uppercase tracking-[.16em] text-[#82908e]">Connecting room</span>
-        <button id="leaderboardToggle" class="rounded-lg border border-[#f5bf5b]/25 px-3 py-2 text-xs font-semibold text-[#f5cf82] transition hover:border-[#f5bf5b]/60">Top valuations</button>
-        <button id="newRoom" class="ml-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-[#c5d0ca] transition hover:border-[#b7f36b]/50 hover:text-[#b7f36b]">New room ↗</button>
+  <main class="mx-auto w-full px-3 pb-24 pt-3 sm:px-5 lg:px-7">
+    <header class="mb-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-700/50 pb-4">
+      <div class="flex min-w-48 items-center gap-4">
+        <a href="/" class="text-2xl font-bold tracking-[-.05em] text-white no-underline">ALIBI</a>
+        <span class="flex items-center gap-2 rounded-full border border-rose-400/20 bg-rose-400/[.06] px-2.5 py-1 text-xs font-medium text-rose-300">
+          <span class="trace-live telemetry text-[10px] text-rose-400">●</span> Live Trace
+        </span>
+        <span id="connectionDot" class="h-1.5 w-1.5 rounded-full bg-amber-300"></span>
+        <span id="connectionLabel" class="text-xs text-slate-400">Connecting</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 sm:gap-5">
+        <div class="telemetry text-[34px] font-bold leading-none tracking-tight tabular-nums text-white sm:text-[40px]" id="clockValue">01:30</div>
+        <div class="flex items-center gap-2 border-l border-slate-700/60 pl-3 sm:pl-5">
+          <span class="text-sm text-slate-400">Sync Code:</span>
+          <span id="pinDisplay" class="telemetry text-lg font-bold tracking-[.12em] text-cyan-300">----</span>
+          <button id="copyPin" title="Copy 4-digit sync code" class="rounded border border-slate-600/70 px-2 py-1 text-xs font-medium text-slate-200 transition hover:border-cyan-300 hover:text-cyan-200">Copy</button>
+        </div>
+        <button id="leaderboardToggle" class="rounded border border-slate-600/70 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300 hover:text-emerald-200">Cleared Suspects</button>
+        <button id="newRoom" class="rounded border border-cyan-300/50 bg-cyan-300/[.06] px-3 py-2 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-300/[.12]">New Case</button>
       </div>
     </header>
 
-    <section class="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-      <div>
-        <p class="mono mb-2 text-[10px] uppercase tracking-[.24em] text-[#82908e]">Your private pitch room</p>
-        <div class="flex items-center gap-3">
-          <h1 id="pinDisplay" class="mono text-4xl font-medium tracking-[.3em] text-white sm:text-5xl">----</h1>
-          <button id="copyPin" title="Copy room PIN" class="rounded-md border border-white/10 px-2.5 py-2 text-[10px] uppercase tracking-wider text-[#9ba8a1] hover:border-white/30">Copy</button>
-        </div>
+    <section class="mb-3 grid gap-3 md:grid-cols-3">
+      <div class="panel briefing-card p-4 sm:p-5">
+        <p class="mb-2 text-sm font-semibold text-cyan-200">Your Cover Role</p>
+        <p id="briefingRole" class="font-medium">Loading suspect file…</p>
       </div>
-      <div class="flex items-center gap-2 rounded-full border border-white/10 bg-white/[.025] px-3 py-2">
-        <span class="h-1.5 w-1.5 rounded-full bg-[#b7f36b]"></span>
-        <span class="mono text-[10px] uppercase tracking-[.17em] text-[#aebbb4]">Private line · room-scoped</span>
+      <div class="panel briefing-card p-4 sm:p-5">
+        <p class="mb-2 text-sm font-semibold text-rose-300">The Incident</p>
+        <p id="briefingCrime" class="font-medium">Loading case details…</p>
+      </div>
+      <div class="panel briefing-card p-4 sm:p-5">
+        <p class="mb-2 text-sm font-semibold text-rose-300">Evidence Against You</p>
+        <p id="briefingWhere" class="leading-relaxed">Loading evidence trail…</p>
       </div>
     </section>
 
-    <section class="grid gap-5 lg:grid-cols-[1.05fr_1.25fr_.9fr]">
-      <article class="panel flex min-h-[310px] flex-col items-center justify-center rounded-2xl p-6">
-        <div class="mb-2 flex w-full items-center justify-between">
-          <span class="mono text-[10px] uppercase tracking-[.2em] text-[#82908e]">Deal meter</span>
-          <span id="dealMood" class="mono text-[10px] uppercase tracking-[.16em] text-[#b7f36b]">IN PLAY</span>
-        </div>
-        <div class="relative my-2 h-52 w-52">
-          <svg class="meter-ring h-full w-full" viewBox="0 0 200 200" aria-label="Deal meter">
-            <circle cx="100" cy="100" r="83" fill="none" stroke="#26302d" stroke-width="12"></circle>
-            <circle id="meterStroke" class="meter-progress" cx="100" cy="100" r="83" fill="none" stroke="#b7f36b" stroke-width="12" stroke-linecap="round" stroke-dasharray="521.5" stroke-dashoffset="312.9"></circle>
-          </svg>
-          <div class="absolute inset-0 flex flex-col items-center justify-center">
-            <span id="dealValue" class="text-6xl font-extrabold tracking-[-.07em]">40</span>
-            <span class="mono mt-1 text-[9px] uppercase tracking-[.24em] text-[#82908e]">investor interest</span>
+    <section id="wiretapLayout" class="grid min-h-[calc(100vh-320px)] grid-cols-1 gap-3 lg:grid-cols-[minmax(0,32fr)_minmax(0,68fr)]">
+      <div class="panel flex flex-col">
+        <article id="sharkCard" class="vance-live border-b border-slate-700/50 p-4 transition-all">
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <p class="text-sm font-medium text-slate-400">Active interrogator</p>
+              <div id="sharkName" class="mt-2 text-lg font-semibold text-cyan-200">Detective Vance</div>
+              <div id="sharkRole" class="mt-1 text-sm text-slate-300">Lead Investigator · Federal Crimes</div>
+            </div>
+            <div id="wiretapWaveform" class="wire-wave audio-level" data-agent="1" role="img" aria-label="Wiretap audio activity"></div>
           </div>
-        </div>
-        <div class="w-full">
-          <div class="mb-2 flex justify-between text-[10px] text-[#82908e]"><span>NO DEAL</span><span>TERM SHEET</span></div>
-          <div class="h-1.5 overflow-hidden rounded-full bg-[#26302d]"><div id="dealBar" class="h-full rounded-full bg-[#b7f36b] transition-all duration-700" style="width:40%"></div></div>
-        </div>
-      </article>
+        </article>
 
-      <article class="panel flex min-h-[310px] flex-col justify-between rounded-2xl p-6">
-        <div class="flex items-center justify-between">
-          <span class="mono text-[10px] uppercase tracking-[.2em] text-[#82908e]">Live offer</span>
-          <span id="statusBadge" class="mono rounded-full border border-white/10 px-2.5 py-1 text-[9px] uppercase tracking-[.16em] text-[#9ba8a1]">Waiting for founder</span>
-        </div>
-        <div class="py-5">
-          <p class="mono mb-2 text-[10px] uppercase tracking-[.15em] text-[#82908e]">Indicative valuation</p>
-          <p id="valuationValue" class="text-4xl font-bold tracking-[-.05em] sm:text-5xl">$500,000</p>
-          <p class="mt-2 text-xs text-[#74817b]">The number moves with the quality of your answers.</p>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div class="rounded-xl border border-white/[.07] bg-black/20 p-4">
-            <div class="mb-3 flex items-center justify-between"><span class="mono text-[9px] uppercase tracking-[.16em] text-[#82908e]">Time left</span><span class="h-1.5 w-1.5 rounded-full bg-[#f5bf5b]"></span></div>
-                <div id="clockValue" class="mono text-3xl font-medium tabular-nums">01:30</div>
+        <article class="border-b border-slate-700/50 p-4 sm:p-5">
+          <div class="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p class="text-sm font-medium text-slate-400">Alibi clearance</p>
+              <div id="dealValue" class="telemetry mt-2 text-[42px] font-bold leading-none tracking-tight text-white">40%</div>
+            </div>
+            <span id="statusBadge" class="telemetry rounded border border-amber-300/25 bg-amber-300/[.06] px-2.5 py-1.5 text-xs font-medium text-amber-200">Prime suspect</span>
           </div>
-          <div id="sharkCard" class="rounded-xl border border-[#b7f36b]/15 bg-[#b7f36b]/[.04] p-4 transition-all">
-            <div class="mb-3 flex items-center justify-between"><span class="mono text-[9px] uppercase tracking-[.16em] text-[#82908e]">On the line</span><span id="sharkDot" class="h-1.5 w-1.5 rounded-full bg-[#b7f36b]"></span></div>
-            <div id="sharkName" class="text-sm font-bold text-[#d9f9b5]">Victor Vance</div>
-            <div id="sharkRole" class="mono mt-1 text-[9px] uppercase tracking-[.1em] text-[#82908e]">Lead investor</div>
-          </div>
-        </div>
-      </article>
+          <div class="mt-5 flex justify-between text-xs font-medium text-slate-400"><span>0% · Warrant</span><span>100% · Immunity</span></div>
+          <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-700/60"><div id="dealBar" class="h-full rounded-full transition-all duration-700" style="width:40%"></div></div>
+        </article>
 
-      <article class="panel flex min-h-[310px] flex-col rounded-2xl p-5">
-        <div class="mb-4 flex items-center justify-between">
-          <div><h2 class="text-sm font-bold">Investor signals</h2><p class="mono mt-1 text-[9px] uppercase tracking-[.15em] text-[#82908e]">What moved the needle</p></div>
-          <span class="mono text-[9px] text-[#82908e]">LIVE FEED</span>
-        </div>
-        <div class="grid min-h-0 flex-1 grid-rows-2 gap-3">
-          <div class="overflow-hidden rounded-xl border border-[#ff6268]/10 bg-[#ff6268]/[.025] p-3">
-            <div class="mb-2 flex items-center gap-2"><span class="h-1.5 w-1.5 rounded-full bg-[#ff6268]"></span><span class="mono text-[9px] uppercase tracking-[.16em] text-[#ff8589]">Red flags</span></div>
-            <ul id="redFlags" class="scrollbar max-h-20 space-y-1.5 overflow-y-auto text-xs text-[#d5a5a4]"><li class="text-[#6e7975]">No warning signs yet</li></ul>
+        <article class="min-h-0 flex-1 p-4 sm:p-5">
+          <div class="mb-4 border-b border-slate-700/50 pb-3">
+            <h2 class="text-sm font-semibold text-white">Case signals</h2>
           </div>
-          <div class="overflow-hidden rounded-xl border border-[#b7f36b]/10 bg-[#b7f36b]/[.025] p-3">
-            <div class="mb-2 flex items-center gap-2"><span class="h-1.5 w-1.5 rounded-full bg-[#b7f36b]"></span><span class="mono text-[9px] uppercase tracking-[.16em] text-[#b7f36b]">Green flags</span></div>
-            <ul id="greenFlags" class="scrollbar max-h-20 space-y-1.5 overflow-y-auto text-xs text-[#b8d5a0]"><li class="text-[#6e7975]">Earn your first signal</li></ul>
+          <div class="grid gap-4">
+            <div>
+              <h3 class="mb-2 flex items-center gap-2 text-sm font-medium text-rose-200">Contradictions <span id="redCount" class="telemetry rounded-full bg-rose-300/10 px-2 py-0.5 text-[10px] text-rose-200">0</span></h3>
+              <ul id="redFlags" class="space-y-2 text-sm text-slate-200"></ul>
+            </div>
+            <div>
+              <h3 class="mb-2 flex items-center gap-2 text-sm font-medium text-emerald-200">Verified Evidence <span id="greenCount" class="telemetry rounded-full bg-emerald-300/10 px-2 py-0.5 text-[10px] text-emerald-200">0</span></h3>
+              <ul id="greenFlags" class="space-y-2 text-sm text-slate-200"></ul>
+            </div>
           </div>
+        </article>
+      </div>
+
+      <article id="wiretapPanel" class="panel flex min-h-[560px] flex-col p-4 sm:px-6 sm:py-5">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-700/50 pb-3">
+          <div><h2 class="text-base font-semibold text-white">Live wiretap transcript</h2><p class="mt-1 text-sm text-slate-400">Encrypted channel · federal evidence capture</p></div>
+          <span class="telemetry rounded-full border border-cyan-300/20 bg-cyan-300/[.05] px-2.5 py-1 text-xs font-medium text-cyan-200">Live</span>
         </div>
+        <div id="transcript" class="scrollbar flex min-h-[460px] flex-1 flex-col space-y-5 overflow-y-auto pr-2"></div>
+        <div id="transcriptStatus" class="mt-3 min-h-5 text-xs font-medium text-amber-200"></div>
       </article>
     </section>
 
-    <section class="mt-5 grid gap-5 lg:grid-cols-[1.5fr_1fr]">
-      <article class="panel rounded-2xl p-5">
-        <div class="mb-4 flex items-center justify-between">
-          <div><h2 class="text-sm font-bold">Call transcript</h2><p class="mono mt-1 text-[9px] uppercase tracking-[.15em] text-[#82908e]">Founder ↔ investor · real-time</p></div>
-          <span class="mono text-[9px] text-[#82908e]">ENCRYPTED ROOM</span>
-        </div>
-        <div id="transcript" class="scrollbar h-[218px] space-y-4 overflow-y-auto pr-2">
-          <div class="flex gap-3"><span class="mono mt-0.5 text-[9px] text-[#b7f36b]">SYS</span><p class="text-xs leading-relaxed text-[#83908a]">Your room is ready. Make your case when the call connects.</p></div>
-        </div>
-        <div id="transcriptStatus" class="mono mt-3 min-h-4 text-[9px] uppercase tracking-[.12em] text-[#f5bf5b]"></div>
-      </article>
-      <article class="panel rounded-2xl p-5">
-        <div class="mb-3 flex items-center justify-between">
-          <div><h2 class="text-sm font-bold">Investor notes</h2><p class="mono mt-1 text-[9px] uppercase tracking-[.15em] text-[#82908e]">Live read on the room</p></div>
-          <span class="mono text-[9px] text-[#82908e]">ROOM LOG</span>
-        </div>
-        <div id="activityFeed" class="scrollbar h-[218px] space-y-3 overflow-y-auto pr-2">
-          <p class="text-xs leading-relaxed text-[#718078]">Every answer changes the deal. Keep it concrete: customers, revenue, margin, and why you win.</p>
-        </div>
-      </article>
-    </section>
-
-    <!-- TEMPORARY: Remove this handset component and /static/phone-call.js when browser calling is replaced by Twilio. -->
-    <section id="temporaryPhoneHandset" aria-label="Temporary browser phone handset" class="panel sticky bottom-0 z-30 mt-5 rounded-2xl p-4 shadow-[0_-16px_40px_#090c0ddd] sm:p-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="flex h-6 w-6 items-center justify-center rounded-md bg-[#b7f36b]/10 text-xs text-[#b7f36b]">☎</span>
-          <h2 class="text-xs font-bold">Phone Handset</h2>
-          <span class="mono rounded border border-[#f5bf5b]/20 px-1.5 py-0.5 text-[8px] uppercase tracking-wider text-[#f5cf82]">Temporary · browser call</span>
-        </div>
-        <div class="flex items-center gap-3">
-          <span id="phoneCallStatus" aria-live="polite" class="mono text-[9px] uppercase tracking-[.13em] text-[#82908e]">Connecting handset…</span>
-          <span id="phoneCallTimer" class="mono text-sm font-medium tabular-nums text-[#f5cf82]">01:30</span>
-          <button id="phoneMute" type="button" aria-pressed="true" class="rounded-lg border border-[#b7f36b]/40 px-2.5 py-1.5 text-[10px] font-semibold text-[#b7f36b] transition">Mute</button>
-        </div>
-      </div>
-      <div class="mt-3 flex flex-wrap items-center gap-3">
-        <button id="phoneCallButton" type="button" class="rounded-xl bg-[#b7f36b] px-5 py-3 text-xs font-extrabold text-[#15200d] transition hover:bg-[#caff8b] disabled:cursor-not-allowed disabled:opacity-40" disabled>Start Call</button>
-        <span id="phoneInterim" aria-live="polite" class="mono min-h-4 flex-1 text-[10px] text-[#f5cf82]"></span>
-        <a id="phoneTypeToggle" href="#" class="text-[10px] text-[#65716d] underline decoration-white/10 underline-offset-2 transition hover:text-[#aebbb4]">Type instead</a>
-      </div>
-      <form id="phoneForm" class="mt-2 hidden">
-        <input id="phoneInput" autocomplete="off" maxlength="2000" placeholder="Type your pitch or reply, then press Enter…" class="w-full rounded-xl border border-white/10 bg-black/25 px-4 py-3 text-sm text-white outline-none placeholder:text-[#65716d] focus:border-[#b7f36b]/50" disabled>
+    <section id="temporaryChatPanel" aria-label="Temporary text-only federal case chat" class="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-700/60 bg-[#0b101a]/95 px-3 py-2 backdrop-blur-md sm:px-5 lg:px-7">
+      <form id="phoneForm" class="flex min-h-11 flex-wrap items-center gap-2 sm:flex-nowrap">
+        <span class="telemetry text-lg font-bold text-cyan-200">&gt;</span>
+        <input id="phoneInput" autocomplete="off" maxlength="2000" placeholder="Type statement..." class="min-w-0 flex-1 border-0 border-b border-slate-600 bg-transparent px-2 py-2 text-[15px] text-white outline-none placeholder:text-slate-400 focus:border-cyan-300" disabled>
+        <button id="chatSendButton" type="submit" class="rounded border border-slate-600 px-3 py-2 text-sm font-medium text-white hover:border-cyan-300 disabled:cursor-not-allowed disabled:opacity-40" disabled>Send</button>
+        <span id="phoneCallStatus" aria-live="polite" class="hidden text-xs text-slate-400 md:inline">Connecting to case channel…</span>
+        <span id="phoneCallTimer" class="hidden">01:30</span>
+        <button id="phoneCallButton" type="button" class="rounded border border-cyan-300/50 bg-cyan-300/[.06] px-4 py-2 text-sm font-semibold text-cyan-200 hover:bg-cyan-300/[.12] disabled:cursor-not-allowed disabled:opacity-40" disabled>Start Call</button>
       </form>
-      <p class="mt-2 text-[10px] text-[#65716d]">Hands-free voice call · browser speech recognition required for automatic turn-taking.</p>
     </section>
-    <footer class="mono mt-5 flex flex-wrap justify-between gap-2 text-[9px] uppercase tracking-[.13em] text-[#52605a]"><span>PitchLine · Deal room simulator</span><span>Pitch bravely. The clock is real.</span></footer>
   </main>
 
   <div id="leaderboardBackdrop" class="fixed inset-0 z-40 hidden bg-black/70 backdrop-blur-sm"></div>
   <aside id="leaderboardDrawer" aria-hidden="true" class="panel fixed inset-y-0 right-0 z-40 flex w-full max-w-md translate-x-full flex-col border-l border-white/10 p-6 shadow-2xl transition-transform duration-300">
     <div class="mb-7 flex items-start justify-between gap-4">
-      <div><p class="mono text-[9px] uppercase tracking-[.22em] text-[#f5bf5b]">PitchLine investor tape</p><h2 class="mt-2 text-2xl font-extrabold tracking-tight">Top Valuations Leaderboard</h2><p class="mt-1 text-xs text-[#82908e]">Funded pitches, ranked by offer.</p></div>
-      <button id="leaderboardClose" class="rounded-lg border border-white/10 px-3 py-2 text-xs text-[#9ba8a1] hover:border-white/30" aria-label="Close leaderboard">✕</button>
+      <div><p class="text-xs font-medium text-cyan-200">ALIBI // Case archive</p><h2 class="mt-2 text-2xl font-bold tracking-tight">Cleared Suspects</h2><p class="mt-1 text-sm text-slate-400">Verified alibis ranked by clearance score.</p></div>
+      <button id="leaderboardClose" class="border border-white/10 px-3 py-2 text-sm text-white hover:border-white/30" aria-label="Close leaderboard">✕</button>
     </div>
-    <div class="mono mb-3 grid grid-cols-[2rem_1fr_auto] gap-3 border-b border-white/10 pb-2 text-[9px] uppercase tracking-[.16em] text-[#708079]"><span>#</span><span>Startup</span><span>Offer</span></div>
-    <ol id="leaderboardList" class="scrollbar flex-1 space-y-3 overflow-y-auto pr-1"><li class="text-xs text-[#718078]">Loading funded pitches…</li></ol>
-    <p class="mono mt-5 border-t border-white/10 pt-4 text-[9px] uppercase tracking-[.13em] text-[#59665f]">Top 10 · funded deals only</p>
+    <div class="mb-3 grid grid-cols-[2rem_1fr_auto] gap-3 border-b border-white/10 pb-2 text-xs font-medium text-slate-400"><span>#</span><span>Suspect</span><span>Clearance</span></div>
+    <ol id="leaderboardList" class="scrollbar flex-1 space-y-3 overflow-y-auto pr-1"><li class="text-xs text-[#718078]">Loading cleared cases…</li></ol>
+    <p class="mt-5 border-t border-white/10 pt-4 text-xs text-slate-400">Top 10 · cleared cases only</p>
   </aside>
 
   <div id="verdictModal" class="modal-backdrop fixed inset-0 z-50 hidden items-center justify-center p-4">
-    <div class="panel relative w-full max-w-lg overflow-hidden rounded-3xl p-7 sm:p-9">
-      <div id="verdictGlow" class="pointer-events-none absolute -right-20 -top-20 h-56 w-56 rounded-full bg-[#b7f36b]/10 blur-3xl"></div>
+    <div class="panel relative w-full max-w-lg overflow-hidden border border-[#1e293b] p-7 sm:p-9">
+      <div id="verdictGlow" class="pointer-events-none absolute -right-20 -top-20 h-56 w-56 bg-[#b7f36b]/10 blur-3xl"></div>
       <div class="relative">
-        <div class="mb-6 flex items-start justify-between"><div><p id="verdictKicker" class="mono text-[9px] uppercase tracking-[.25em] text-[#b7f36b]">Investment decision</p><h2 id="verdictTitle" class="mt-2 text-3xl font-extrabold tracking-tight">Term Sheet</h2></div><span id="verdictIcon" class="text-3xl">✦</span></div>
-        <div class="mb-5 rounded-2xl border border-white/10 bg-black/20 p-5">
-          <div class="mono text-[9px] uppercase tracking-[.17em] text-[#82908e]">Indicative valuation</div>
-          <div id="verdictValuation" class="mt-2 text-3xl font-bold">$500,000</div>
-          <div class="mt-3 flex items-center justify-between text-xs text-[#82908e]"><span>Deal meter</span><span id="verdictScore" class="mono text-white">40 / 100</span></div>
+        <div class="mb-6 flex items-start justify-between"><div><p id="verdictKicker" class="text-sm font-medium text-emerald-200">Federal case disposition</p><h2 id="verdictTitle" class="telemetry mt-2 text-xl font-bold tracking-tight sm:text-2xl">CLEARED // IMMUNITY GRANTED</h2></div><span id="verdictIcon" class="text-3xl">✦</span></div>
+        <div class="mb-5 border border-[#1e293b] p-5">
+          <div class="text-sm text-slate-400">Alibi clearance score</div>
+          <div id="verdictScore" class="telemetry mt-2 text-3xl font-bold text-white">40 / 100</div>
         </div>
-        <p id="verdictSummary" class="mb-5 text-sm leading-relaxed text-[#bac5bd]"></p>
-        <div id="verdictDetails" class="mb-7 space-y-2 text-xs text-[#9eaba4]"></div>
-        <div class="flex gap-3"><button id="shareVerdict" class="flex-1 rounded-xl bg-[#b7f36b] px-4 py-3 text-xs font-extrabold text-[#15200d] hover:bg-[#caff8b]">Copy scorecard</button><button id="closeVerdict" class="rounded-xl border border-white/10 px-4 py-3 text-xs font-semibold text-[#bac5bd] hover:border-white/25">Close</button></div>
+        <p id="verdictSummary" class="mb-5 text-[15px] leading-relaxed text-slate-200"></p>
+        <div id="verdictDetails" class="mb-7 space-y-2 text-sm text-slate-300"></div>
+        <div class="flex gap-3"><button id="shareVerdict" class="flex-1 rounded border border-emerald-300/50 px-4 py-3 text-sm font-semibold text-emerald-200 hover:bg-emerald-300/10">Copy case file</button><button id="closeVerdict" class="rounded border border-white/10 px-4 py-3 text-sm font-medium text-white hover:border-white/25">Close</button></div>
       </div>
     </div>
   </div>
-  <div id="toast" class="pointer-events-none fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 translate-y-3 rounded-lg border border-white/10 bg-[#161e1c] px-4 py-3 text-xs text-white opacity-0 shadow-xl transition-all"></div>
+  <div id="toast" class="pointer-events-none fixed bottom-16 left-1/2 z-[60] -translate-x-1/2 translate-y-3 border border-[#1e293b] bg-[#05070a] px-4 py-3 text-sm text-white opacity-0 shadow-xl transition-all"></div>
+  <template id="wiretapReadyTemplate">
+    <div id="wiretapReady" class="flex min-h-[420px] flex-1 items-center justify-center py-8">
+      <div class="w-full max-w-xl rounded-lg border border-slate-700/60 bg-[#0b111c] p-6 sm:p-8">
+        <div class="mb-5 flex h-11 w-11 items-center justify-center rounded-full border border-cyan-300/20 bg-cyan-300/[.06] text-cyan-200" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5" stroke="currentColor" stroke-width="1.7"><path d="M3 12h3l2-6 4 12 2-6h7"/><circle cx="19" cy="12" r="1"/></svg>
+        </div>
+        <h3 class="text-xl font-semibold text-white">Wiretap Ready</h3>
+        <p class="mt-2 text-sm leading-relaxed text-slate-400">Connect to the live interrogation using either option.</p>
+        <div class="mt-6 grid gap-3 sm:grid-cols-2">
+          <div class="rounded-md border border-slate-700/60 p-4">
+            <div class="telemetry text-xs font-bold text-cyan-200">01</div>
+            <h4 class="mt-2 text-sm font-semibold text-slate-100">Dial the wiretap</h4>
+            <p class="mt-1 text-sm leading-relaxed text-slate-400">Call the wiretap number and enter the 4-digit Sync Code on your keypad.</p>
+          </div>
+          <div class="rounded-md border border-slate-700/60 p-4">
+            <div class="telemetry text-xs font-bold text-cyan-200">02</div>
+            <h4 class="mt-2 text-sm font-semibold text-slate-100">Test in browser</h4>
+            <p class="mt-1 text-sm leading-relaxed text-slate-400">Click <span class="font-semibold text-cyan-200">Start Call</span> below to test the interrogation directly in your browser.</p>
+          </div>
+        </div>
+        <p class="mt-5 text-xs text-slate-500">The transcript will appear here as soon as the conversation begins.</p>
+      </div>
+    </div>
+  </template>
 
-  <script src="/static/voice.js"></script>
   <script src="/static/phone-call.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
+    const DEFAULT_BRIEFING = {
+      title: "Meridian Bank Vault Heist",
+      suspect_role: "Night-Shift Security Contractor",
+      what_happened: "The reserve vault was emptied at 12:04 AM.",
+      where_seen: "Your keycard opened the vault corridor at 11:58 PM, and a witness saw your car leave the alley."
+    };
     let pin = "";
     let roomId = "";
     let founderId = "";
@@ -208,25 +214,15 @@
     let simulatorSocket;
     let state;
     let partialReply = "";
-    let liveReply = "";
-    let replyStreaming = false;
-    let suppressNextSpeech = false;
-    let speechReplyBuffer = "";
-    let speechReplyShark = 1;
-    const voicePlayback = window.PitchLineVoice.createVoicePlayback(window);
+    let partialReplyShark = 1;
+    let waveformStopTimeout;
     const phoneCall = window.PitchLinePhoneCall.createPhoneCallController({
       document,
-      host: window,
-      playback: voicePlayback,
-      getLiveReply: () => liveReply || partialReply || speechReplyBuffer,
       onTranscript: (text) => {
         partialReply = "";
-        liveReply = "";
-        replyStreaming = false;
-        suppressNextSpeech = false;
-        speechReplyBuffer = "";
-        speechReplyShark = state?.active_shark === 2 ? 2 : 1;
-        $("transcriptStatus").textContent = "INVESTOR IS THINKING…";
+        partialReplyShark = state?.active_shark === 2 ? 2 : 1;
+        setWireActivity(false, partialReplyShark);
+        $("transcriptStatus").textContent = "Federal agents are reviewing the record…";
         if (state) {
           state.history.push({ role: "user", text });
           renderTranscript(state.history);
@@ -234,7 +230,7 @@
       },
       emit: (type, payload = {}) => {
         if (simulatorSocket?.readyState !== WebSocket.OPEN) {
-          showToast("The browser call is disconnected.");
+          showToast("The browser case chat is disconnected.");
           return false;
         }
         const messageType = type === "end_call" ? "end_call" : type;
@@ -258,42 +254,84 @@
     }
 
     function setConnection(connected, message) {
-      $("connectionDot").className = `h-2 w-2 rounded-full ${connected ? "bg-[#b7f36b]" : "bg-[#f5bf5b]"}`;
+      $("connectionDot").className = `h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-300" : "bg-amber-300"}`;
       $("connectionLabel").textContent = message;
     }
 
+    function initializeWiretapWaveform() {
+      const waveform = $("wiretapWaveform");
+      for (let index = 0; index < 24; index += 1) {
+        const bar = document.createElement("span");
+        bar.className = "wave-bar";
+        bar.style.setProperty("--delay", `${(index % 8) * 55}ms`);
+        bar.style.setProperty("--peak", `${6 + ((index * 7) % 18)}px`);
+        waveform.append(bar);
+      }
+    }
+
+    function setWireActivity(speaking, agent = 1) {
+      const waveform = $("wiretapWaveform");
+      if (!waveform) return;
+      clearTimeout(waveformStopTimeout);
+      waveformStopTimeout = undefined;
+      waveform.dataset.agent = agent === 2 ? "2" : "1";
+      waveform.classList.toggle("speaking", speaking);
+    }
+
+    function stateFromRoom(data) {
+      const roomState = data.state || {};
+      const briefing = roomState.briefing || data.briefing || {};
+      return {
+        ...roomState,
+        title: roomState.title || data.title || briefing.title || DEFAULT_BRIEFING.title,
+        suspect_role: roomState.suspect_role || data.suspect_role || briefing.suspect_role || DEFAULT_BRIEFING.suspect_role,
+        what_happened: roomState.what_happened || data.what_happened || briefing.what_happened || DEFAULT_BRIEFING.what_happened,
+        where_seen: roomState.where_seen || data.where_seen || briefing.where_seen || DEFAULT_BRIEFING.where_seen
+      };
+    }
+
+    function replaceRoomUrl() {
+      const url = new URL("/", location.origin);
+      url.searchParams.set("pin", pin);
+      url.searchParams.set("room_id", roomId);
+      url.searchParams.set("founder_id", founderId);
+      history.replaceState(null, "", url);
+    }
+
     function appendFeed(message, level = "info") {
-      const feed = $("activityFeed");
-      if (feed.children.length === 1 && feed.children[0].tagName === "P") feed.replaceChildren();
+      const feed = $("transcript");
       const row = document.createElement("div");
-      row.className = "flag-item flex gap-2 border-b border-white/[.05] pb-2.5";
-      const dot = document.createElement("span");
-      dot.className = `mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${level === "takeover" ? "bg-[#f5bf5b]" : level === "error" || level === "warning" ? "bg-[#ff6268]" : "bg-[#b7f36b]"}`;
+      row.className = "flag-item flex gap-3";
+      const speaker = document.createElement("span");
+      speaker.className = `telemetry mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] ${level === "takeover" ? "border-rose-300/20 bg-rose-300/[.06] text-rose-200" : level === "error" || level === "warning" ? "border-rose-300/20 bg-rose-300/[.05] text-rose-200" : "border-cyan-300/20 bg-cyan-300/[.04] text-cyan-200"}`;
       const text = document.createElement("p");
-      text.className = "text-[11px] leading-relaxed text-[#aab6ae]";
+      text.className = "text-sm leading-relaxed text-slate-400";
       text.textContent = message;
-      row.append(dot, text);
+      speaker.textContent = "SYSTEM";
+      row.append(speaker, text);
       feed.append(row);
       feed.scrollTop = feed.scrollHeight;
     }
 
-    function renderFlags(target, flags, emptyText, kind) {
+    function renderFlags(target, flags, kind) {
       const list = $(target);
       list.replaceChildren();
+      const count = $(kind === "red" ? "redCount" : "greenCount");
+      count.textContent = String(flags.length);
       const items = flags.slice(-8).reverse();
       if (!items.length) {
         const empty = document.createElement("li");
-        empty.className = "text-[#6e7975]";
-        empty.textContent = emptyText;
+        empty.className = "text-sm text-slate-500";
+        empty.textContent = kind === "red" ? "No contradictions recorded yet." : "No verified evidence recorded yet.";
         list.append(empty);
         return;
       }
       items.forEach((flag) => {
         const item = document.createElement("li");
-        item.className = "flag-item flex items-start gap-2";
+        item.className = "flag-item flex items-start gap-2 leading-relaxed";
         const mark = document.createElement("span");
-        mark.className = kind === "red" ? "text-[#ff6268]" : "text-[#b7f36b]";
-        mark.textContent = kind === "red" ? "−" : "+";
+        mark.className = `telemetry text-xs font-bold ${kind === "red" ? "text-rose-300" : "text-emerald-300"}`;
+        mark.textContent = kind === "red" ? "[−]" : "[+]";
         const label = document.createElement("span");
         label.textContent = flag;
         item.append(mark, label);
@@ -301,52 +339,63 @@
       });
     }
 
-    function renderTranscript(history) {
+    function renderTranscript(history, alerts = []) {
       const area = $("transcript");
       area.replaceChildren();
-      if (!history.length) {
-        const empty = document.createElement("div");
-        empty.className = "flex gap-3";
-        empty.innerHTML = '<span class="mono mt-0.5 text-[9px] text-[#b7f36b]">SYS</span><p class="text-xs leading-relaxed text-[#83908a]">Your room is ready. Make your case when the call connects.</p>';
-        area.append(empty);
+      if (!history.length && !partialReply) {
+        area.append($("wiretapReadyTemplate").content.cloneNode(true));
       }
       history.slice(-30).forEach((line) => {
         const row = document.createElement("div");
-        row.className = "flex gap-3";
+        row.className = "flex items-start gap-3 border-b border-slate-700/30 pb-4 last:border-b-0";
         const role = document.createElement("span");
         const founder = line.role === "user";
-        role.className = `mono mt-0.5 w-8 shrink-0 text-[9px] ${founder ? "text-[#82908e]" : "text-[#b7f36b]"}`;
-        role.textContent = founder ? "YOU" : (line.shark === 2 ? "ELENA" : "VICTOR");
+        const agent = line.shark === 2;
+        role.className = `telemetry mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] ${founder ? "border-amber-300/20 bg-amber-300/[.05] text-amber-200" : agent ? "border-rose-300/20 bg-rose-300/[.06] text-rose-200" : "border-cyan-300/20 bg-cyan-300/[.05] text-cyan-200"}`;
+        role.textContent = founder ? "You" : (agent ? "Agent Rostova" : "Det. Vance");
         const text = document.createElement("p");
-        text.className = `text-xs leading-relaxed ${founder ? "text-[#cbd4ce]" : "text-[#e7f2e7]"}`;
+        text.className = `min-w-0 text-[15px] leading-relaxed ${founder ? "text-slate-200" : "text-slate-100"}`;
         text.textContent = line.text;
         row.append(role, text);
         area.append(row);
       });
       if (partialReply) {
         const row = document.createElement("div");
-        row.className = "flex gap-3";
+        row.className = "flex items-start gap-3 border-b border-slate-700/30 pb-4";
         const role = document.createElement("span");
-        role.className = "mono mt-0.5 w-8 shrink-0 text-[9px] text-[#b7f36b]";
-        role.textContent = speechReplyShark === 2 ? "ELENA" : "VICTOR";
+        role.className = `telemetry mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] ${partialReplyShark === 2 ? "border-rose-300/20 bg-rose-300/[.06] text-rose-200" : "border-cyan-300/20 bg-cyan-300/[.05] text-cyan-200"}`;
+        role.textContent = partialReplyShark === 2 ? "Agent Rostova" : "Det. Vance";
         const text = document.createElement("p");
-        text.className = "text-xs leading-relaxed text-[#e7f2e7]";
+        text.className = "text-[15px] leading-relaxed text-slate-100";
         text.textContent = partialReply;
         row.append(role, text);
         area.append(row);
       }
+      alerts.slice(-5).forEach((alert) => {
+        const row = document.createElement("div");
+        row.className = "flex items-start gap-3 opacity-80";
+        const role = document.createElement("span");
+        role.className = "telemetry mt-0.5 shrink-0 rounded border border-slate-600/50 px-2 py-1 text-[11px] text-slate-400";
+        role.textContent = "System";
+        const text = document.createElement("p");
+        text.className = "text-sm leading-relaxed text-slate-400";
+        text.textContent = alert.message;
+        row.append(role, text);
+        area.append(row);
+      });
       area.scrollTop = area.scrollHeight;
     }
 
     function renderVerdict(card) {
       if (!card) return;
       const funded = card.type === "term_sheet";
-      $("verdictTitle").textContent = card.title;
-      $("verdictKicker").textContent = funded ? "Investment decision · approved" : "Investment decision · declined";
-      $("verdictKicker").className = `mono text-[9px] uppercase tracking-[.25em] ${funded ? "text-[#b7f36b]" : "text-[#ff8589]"}`;
-      $("verdictIcon").textContent = funded ? "✦" : "×";
-      $("verdictGlow").className = `pointer-events-none absolute -right-20 -top-20 h-56 w-56 rounded-full blur-3xl ${funded ? "bg-[#b7f36b]/10" : "bg-[#ff6268]/10"}`;
-      $("verdictValuation").textContent = formatMoney(card.valuation);
+      $("verdictTitle").textContent = funded
+        ? "CLEARED // IMMUNITY GRANTED"
+        : "ARREST WARRANT ISSUED";
+      $("verdictKicker").textContent = funded ? "Federal disposition · cleared" : "Federal disposition · warrant issued";
+      $("verdictKicker").className = `text-sm font-medium ${funded ? "text-emerald-200" : "text-rose-200"}`;
+      $("verdictIcon").textContent = funded ? "✓" : "×";
+      $("verdictGlow").className = `pointer-events-none absolute -right-20 -top-20 h-56 w-56 blur-3xl ${funded ? "bg-[#5af0b4]/10" : "bg-[#ff3f75]/10"}`;
       $("verdictScore").textContent = `${card.deal_meter} / 100`;
       $("verdictSummary").textContent = card.summary;
       const details = $("verdictDetails");
@@ -367,16 +416,12 @@
       $("verdictModal").classList.add("flex");
     }
 
-    function formatMoney(value) {
-      return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
-    }
-
     async function loadLeaderboard() {
       const list = $("leaderboardList");
       list.replaceChildren();
       const loading = document.createElement("li");
       loading.className = "text-xs text-[#718078]";
-      loading.textContent = "Loading funded pitches…";
+      loading.textContent = "Loading cleared cases…";
       list.append(loading);
       try {
         const response = await fetch("/api/leaderboard");
@@ -386,33 +431,33 @@
         list.replaceChildren();
         if (!pitches.length) {
           const empty = document.createElement("li");
-          empty.className = "rounded-xl border border-white/[.06] bg-white/[.02] p-4 text-xs text-[#82908e]";
-          empty.textContent = "No funded pitches yet. Earn your first term sheet to take the top spot.";
+          empty.className = "border border-[#1e293b] p-4 text-sm text-white";
+          empty.textContent = "No suspects cleared yet. Verify an alibi to enter the case archive.";
           list.append(empty);
           return;
         }
         pitches.forEach((pitch, index) => {
           const item = document.createElement("li");
-          item.className = "grid grid-cols-[2rem_1fr_auto] items-center gap-3 rounded-xl border border-white/[.06] bg-black/20 p-3";
+          item.className = "grid grid-cols-[2rem_1fr_auto] items-center gap-3 border-b border-[#1e293b] p-3";
           const rank = document.createElement("span");
-          rank.className = `mono text-sm ${index < 3 ? "text-[#f5bf5b]" : "text-[#718078]"}`;
+          rank.className = `telemetry text-sm ${index < 3 ? "text-amber-200" : "text-slate-500"}`;
           rank.textContent = String(index + 1).padStart(2, "0");
           const detail = document.createElement("div");
           detail.className = "min-w-0";
           const summary = document.createElement("p");
-          summary.className = "truncate text-xs font-semibold text-[#dce5df]";
-          summary.textContent = pitch.startup_summary || "Funded founder";
+          summary.className = "truncate text-sm font-semibold text-slate-200";
+          summary.textContent = pitch.startup_summary || "Cleared suspect";
           const score = document.createElement("p");
-          score.className = "mono mt-1 text-[9px] uppercase tracking-[.12em] text-[#7d8a82]";
-          score.textContent = `DEAL METER ${pitch.deal_meter} · ${pitch.active_shark === 2 ? "ELENA" : "VICTOR"}`;
+          score.className = "mt-1 text-xs text-slate-400";
+          score.textContent = `Clearance score ${pitch.deal_meter} / 100 · ${pitch.active_shark === 2 ? "Agent Rostova" : "Det. Vance"}`;
           detail.append(summary, score);
-          const offer = document.createElement("span");
-          offer.className = "mono text-sm font-medium text-[#b7f36b]";
-          offer.textContent = formatMoney(pitch.valuation);
-          item.append(rank, detail, offer);
+          const clearance = document.createElement("span");
+          clearance.className = "telemetry text-sm font-medium text-emerald-200";
+          clearance.textContent = `${pitch.deal_meter} / 100`;
+          item.append(rank, detail, clearance);
           if (pitch.id) {
             item.classList.add("cursor-pointer", "transition", "hover:border-[#f5bf5b]/30");
-            item.title = "Open this term sheet";
+            item.title = "Open this cleared case";
             item.addEventListener("click", () => {
               location.href = `/verdict/${encodeURIComponent(pitch.id)}`;
             });
@@ -434,18 +479,17 @@
       const pitch = await response.json();
       const funded = pitch.verdict === "FUNDED";
       $("pinDisplay").textContent = pitch.pin || "SHARED";
-      $("connectionDot").className = "h-2 w-2 rounded-full bg-[#b7f36b]";
-      $("connectionLabel").textContent = "Shareable verdict";
-      $("statusBadge").textContent = "Archived decision · read only";
-      $("phoneCallStatus").textContent = "Shared verdict · browser call unavailable";
+      $("connectionDot").className = "h-2 w-2 bg-[#5af0b4]";
+      $("connectionLabel").textContent = "Archived case";
+      $("statusBadge").textContent = getSuspectStatus(pitch.deal_meter);
+      $("phoneCallStatus").textContent = "Archived case · wiretap unavailable";
       $("phoneCallButton").disabled = true;
-      $("phoneCallButton").textContent = "Archived Call";
+      $("phoneCallButton").textContent = "Archived Case";
       $("phoneInput").disabled = true;
-      $("phoneMute").disabled = true;
       state = {
         verdict_card: {
           type: funded ? "term_sheet" : "rejection",
-          title: funded ? "Term Sheet" : "Brutal Rejection Scorecard",
+          title: funded ? "CLEARED // FEDERAL IMMUNITY GRANTED" : "ARREST WARRANT ISSUED",
           outcome: pitch.verdict,
           pitch_id: pitch.id,
           valuation: pitch.valuation,
@@ -454,53 +498,50 @@
           terms: funded ? [
             "Subject to diligence",
             "One board seat, non-negotiable",
-            "Close before the next founder demo day"
+            "Federal immunity granted"
           ] : undefined,
           red_flags: pitch.red_flags || [],
-          roast: (pitch.red_flags || []).join(", ") || "The numbers did not make the case. Come back with customers, not adjectives."
+          roast: (pitch.red_flags || []).join(", ") || "No forensic contradictions were logged."
         }
       };
       renderVerdict(state.verdict_card);
+    }
+
+    function getSuspectStatus(meter) {
+      if (meter >= 80) return "Immunity eligible";
+      if (meter >= 50) return "Person of interest";
+      if (meter >= 25) return "Prime suspect";
+      return "Warrant imminent";
     }
 
     function renderState(next) {
       state = next;
       phoneCall.handleServerMessage({ type: "state", state: next });
       $("pinDisplay").textContent = pin;
+      const briefing = next.briefing || {};
+      $("briefingRole").textContent = next.suspect_role || briefing.suspect_role || DEFAULT_BRIEFING.suspect_role;
+      $("briefingCrime").textContent = next.what_happened || briefing.what_happened || DEFAULT_BRIEFING.what_happened;
+      $("briefingWhere").textContent = next.where_seen || briefing.where_seen || DEFAULT_BRIEFING.where_seen;
       const meter = Math.max(0, Math.min(100, next.deal_meter));
-      $("dealValue").textContent = meter;
-      $("meterStroke").style.strokeDashoffset = String(521.5 * (1 - meter / 100));
-      const meterColor = meter >= 65 ? "#b7f36b" : meter <= 20 ? "#ff6268" : "#f5bf5b";
-      $("meterStroke").style.stroke = meterColor;
+      $("dealValue").textContent = `${meter}%`;
+      const meterColor = meter >= 80 ? "#5af0b4" : meter <= 24 ? "#ff526d" : meter >= 50 ? "#45ddff" : "#f5bf5b";
       $("dealBar").style.width = `${meter}%`;
-      $("dealBar").style.backgroundColor = meterColor;
-      $("dealMood").textContent = meter >= 65 ? "TERM SHEET ZONE" : meter <= 20 ? "DEAL AT RISK" : "IN PLAY";
-      $("dealMood").style.color = meterColor;
-      $("valuationValue").textContent = formatMoney(next.valuation);
+      $("dealBar").style.setProperty("--meter-color", meterColor);
+      $("statusBadge").textContent = getSuspectStatus(meter);
+      $("statusBadge").className = `telemetry rounded border px-2.5 py-1.5 text-xs font-medium ${meter >= 80 ? "border-emerald-300/25 bg-emerald-300/[.06] text-emerald-200" : meter <= 24 ? "border-rose-300/25 bg-rose-300/[.06] text-rose-200" : meter >= 50 ? "border-cyan-300/25 bg-cyan-300/[.06] text-cyan-200" : "border-amber-300/25 bg-amber-300/[.06] text-amber-200"}`;
       const secs = Math.max(0, next.clock_seconds);
       $("clockValue").textContent = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
-      $("clockValue").className = `mono text-3xl font-medium tabular-nums ${secs <= 10 ? "text-[#ff6268]" : ""}`;
-      const closing = next.status === "closing";
-      $("statusBadge").textContent = next.status === "ended" ? "Call concluded" : closing ? "Delivering final words" : next.status === "live" ? "Call in progress" : "Waiting for founder";
-      $("statusBadge").className = `mono rounded-full border px-2.5 py-1 text-[9px] uppercase tracking-[.16em] ${next.status === "ended" ? "border-[#ff6268]/20 text-[#ff8589]" : closing ? "border-[#f5bf5b]/25 text-[#f5cf82]" : next.status === "live" ? "border-[#b7f36b]/20 text-[#b7f36b]" : "border-white/10 text-[#9ba8a1]"}`;
+      $("clockValue").className = `telemetry text-[34px] font-bold leading-none tracking-tight tabular-nums sm:text-[40px] ${secs <= 10 ? "text-rose-300" : "text-white"}`;
       const elena = next.active_shark === 2;
-      $("sharkName").textContent = elena ? "Elena Rostova" : "Victor Vance";
-      $("sharkRole").textContent = elena ? "Rival investor · takeover" : "Lead investor";
-      $("sharkName").className = `text-sm font-bold ${elena ? "text-[#ffd17a]" : "text-[#d9f9b5]"}`;
-      $("sharkDot").className = `h-1.5 w-1.5 rounded-full ${elena ? "bg-[#ff6268]" : "bg-[#b7f36b]"}`;
-      $("sharkCard").className = `rounded-xl border p-4 transition-all ${elena ? "shark-live border-[#f5bf5b]/30 bg-[#f5bf5b]/[.06]" : "border-[#b7f36b]/15 bg-[#b7f36b]/[.04]"}`;
-      renderFlags("redFlags", next.red_flags, "No warning signs yet", "red");
-      renderFlags("greenFlags", next.green_flags, "Earn your first signal", "green");
+      $("sharkName").textContent = elena ? "Agent Rostova" : "Detective Vance";
+      $("sharkRole").textContent = elena ? "FBI Counter-Intel · Federal Jurisdiction" : "Lead Investigator · Federal Crimes";
+      $("sharkName").className = `mt-2 text-lg font-semibold ${elena ? "text-rose-200" : "text-cyan-200"}`;
+      setWireActivity(false, elena ? 2 : 1);
+      $("sharkCard").className = `border-b border-slate-700/50 p-4 transition-all ${elena ? "shark-live bg-rose-400/[.04]" : "vance-live"}`;
+      renderFlags("redFlags", next.red_flags, "red");
+      renderFlags("greenFlags", next.green_flags, "green");
       if (next.history.some((entry) => entry.role === "assistant" && entry.text === partialReply)) partialReply = "";
-      renderTranscript(next.history);
-      (next.alerts || []).slice(-5).forEach((alert) => {
-        const key = `${alert.level}:${alert.message}`;
-        if (!window._seenAlerts) window._seenAlerts = new Set();
-        if (!window._seenAlerts.has(key)) {
-          window._seenAlerts.add(key);
-          appendFeed(alert.message, alert.level);
-        }
-      });
+      renderTranscript(next.history, next.alerts || []);
       if (next.verdict_card) renderVerdict(next.verdict_card);
     }
 
@@ -521,7 +562,9 @@
         if (dashboardSocket !== dashboard) return;
         const message = JSON.parse(event.data);
         if (message.type === "state") renderState(message.state);
-        if (message.type === "alert") appendFeed(message.message, message.level);
+        if (message.type === "alert" && !(state?.alerts || []).some((alert) => alert.message === message.message)) {
+          appendFeed(message.message, message.level);
+        }
       };
       dashboard.onclose = () => {
         if (dashboardSocket === dashboard) setConnection(false, "Dashboard disconnected");
@@ -549,45 +592,40 @@
         }
         if (message.type === "state") renderState(message.state);
         if (message.type === "token") {
-          if (message.shark === 1 || message.shark === 2) speechReplyShark = message.shark;
+          if (message.shark === 1 || message.shark === 2) {
+            partialReplyShark = message.shark;
+          }
+          setWireActivity(true, partialReplyShark);
+          if (message.last) {
+            const respondingAgent = partialReplyShark;
+            waveformStopTimeout = setTimeout(
+              () => setWireActivity(false, respondingAgent),
+              500
+            );
+          }
           const token = message.token || "";
-          replyStreaming = !message.last;
           partialReply += token;
-          speechReplyBuffer += token;
           const lastEntry = state?.history.at(-1);
           if (message.last && lastEntry?.role === "assistant" && lastEntry.text === partialReply) {
             partialReply = "";
           }
-          liveReply = partialReply || speechReplyBuffer;
-          $("transcriptStatus").textContent = message.last ? "" : "INVESTOR IS RESPONDING…";
+          $("transcriptStatus").textContent = message.last ? "" : "Federal agent is responding…";
+          $("phoneCallStatus").textContent = message.last
+            ? "Federal response received · enter your next statement"
+            : "Federal agent is responding…";
           renderTranscript(state?.history || []);
-          if (message.last) {
-            if (suppressNextSpeech && !message.closing) {
-              suppressNextSpeech = false;
-            } else {
-              suppressNextSpeech = false;
-              phoneCall.speak(
-                speechReplyBuffer,
-                speechReplyShark,
-                Boolean(message.closing)
-              );
-            }
-            speechReplyBuffer = "";
-          }
         }
         if (message.type === "call_ending" || message.type === "call_ended") {
-          replyStreaming = false;
-          $("transcriptStatus").textContent = "CALL ENDED BY THE PITCHLINE SERVER";
+          $("transcriptStatus").textContent = "Wiretap closed by federal server";
         }
         if (message.type === "assistant") {
-          liveReply = message.text;
           partialReply = "";
           const lastEntry = state?.history.at(-1);
           if (state && (lastEntry?.role !== "assistant" || lastEntry.text !== message.text)) {
             state.history.push({
               role: "assistant",
               text: message.text,
-              shark: message.shark || speechReplyShark
+              shark: message.shark || state.active_shark
             });
           }
           $("transcriptStatus").textContent = "";
@@ -600,7 +638,7 @@
         if (simulatorSocket !== simulator) return;
         phoneCall.handleServerMessage({
           type: "error",
-          message: "Call connection lost. Refresh to reconnect."
+          message: "Case chat connection lost. Refresh to reconnect."
         });
       };
     }
@@ -619,19 +657,18 @@
       } else if (params.has("pin")) {
         if (!requestedPin || !/^\d{4}$/.test(requestedPin)) throw new Error("The room PIN in this URL must be four digits.");
         const response = await fetch(`/api/room/by-pin/${encodeURIComponent(requestedPin)}`);
-        if (!response.ok) throw new Error("This Pitch Room could not be found.");
+        if (!response.ok) throw new Error("This federal case could not be found.");
         data = await response.json();
       } else {
         const response = await fetch("/api/room", { method: "POST" });
-        if (!response.ok) throw new Error("Could not create a Pitch Room");
+        if (!response.ok) throw new Error("Could not open a new federal case.");
         data = await response.json();
       }
       pin = data.pin;
       roomId = data.room_id;
       founderId = data.founder_id;
-      state = data.state;
-      const roomUrl = new URLSearchParams({ pin, room_id: roomId, founder_id: founderId });
-      history.replaceState(null, "", `/?${roomUrl}`);
+      state = stateFromRoom(data);
+      replaceRoomUrl();
       phoneCall.reset();
       $("pinDisplay").textContent = pin;
       renderState(state);
@@ -652,7 +689,7 @@
     $("shareVerdict").addEventListener("click", async () => {
       const pitchId = state?.verdict_card?.pitch_id;
       if (!pitchId) {
-        showToast("This verdict does not have a shareable pitch ID.");
+        showToast("This case file does not have a shareable case ID.");
         return;
       }
       const shareUrl = new URL(`/verdict/${encodeURIComponent(pitchId)}`, location.origin).toString();
@@ -664,33 +701,34 @@
       if (dashboardSocket) dashboardSocket.close();
       if (simulatorSocket) simulatorSocket.close();
       phoneCall.cancel();
-      const response = await fetch("/api/room", { method: "POST" });
-      if (!response.ok) return showToast("Could not create a new room.");
-      const data = await response.json();
-      pin = data.pin;
-      roomId = data.room_id;
-      founderId = data.founder_id;
-      state = data.state;
-      phoneCall.reset();
-      partialReply = "";
-      liveReply = "";
-      replyStreaming = false;
-      suppressNextSpeech = false;
-      speechReplyBuffer = "";
-      window._seenAlerts = new Set();
-      $("verdictModal").classList.add("hidden");
-      const roomUrl = new URLSearchParams({ pin, room_id: roomId, founder_id: founderId });
-      history.replaceState(null, "", `/?${roomUrl}`);
-      renderState(state);
-      connectSockets();
+      history.replaceState(null, "", "/");
+      try {
+        const response = await fetch("/api/room", { method: "POST" });
+        if (!response.ok) throw new Error("Could not create a new room.");
+        const data = await response.json();
+        pin = data.pin;
+        roomId = data.room_id;
+        founderId = data.founder_id;
+        state = stateFromRoom(data);
+        phoneCall.reset();
+        partialReply = "";
+        partialReplyShark = 1;
+        $("verdictModal").classList.add("hidden");
+        replaceRoomUrl();
+        renderState(state);
+        connectSockets();
+      } catch (error) {
+        showToast(error.message);
+      }
     });
 
     $("copyPin").addEventListener("click", async () => {
       await navigator.clipboard.writeText(pin);
-      showToast("Pitch Room PIN copied.");
+      showToast("Case PIN copied.");
     });
     $("closeVerdict").addEventListener("click", () => $("verdictModal").classList.add("hidden"));
 
+    initializeWiretapWaveform();
     const verdictRoute = location.pathname.match(/^\/verdict\/([^/]+)\/?$/);
     const sharedVerdictId = verdictRoute
       ? decodeURIComponent(verdictRoute[1])

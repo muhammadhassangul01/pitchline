@@ -27,6 +27,29 @@ def _evaluation(**overrides):
 
 
 class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_legacy_room_restores_missing_briefing_from_its_title(self):
+        expected = main.CRIME_BRIEFINGS[1]
+        room = main.Room(
+            "4822",
+            {
+                "scenario": "Legacy scenario record",
+                "title": expected["title"],
+                "briefing": {"title": expected["title"]},
+                "deal_meter": 40,
+                "clock_seconds": 90,
+            },
+        )
+        try:
+            for field in ("title", "suspect_role", "what_happened", "where_seen"):
+                self.assertEqual(room.state[field], expected[field])
+            document = main._room_document(room)
+            for field in ("title", "suspect_role", "what_happened", "where_seen"):
+                self.assertEqual(document[field], expected[field])
+                self.assertEqual(document["state"][field], expected[field])
+        finally:
+            main.rooms.pop(room.pin, None)
+            main.rooms_by_id.pop(room.room_id, None)
+
     async def test_room_and_founder_ids_bind_room_lookup(self):
         room = main.Room("4821", main._new_state())
         main.rooms[room.pin] = room
@@ -126,6 +149,9 @@ class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
         with TestClient(main.app) as client:
                 response = client.post("/api/room")
                 room = response.json()
+                for field in ("title", "suspect_role", "what_happened", "where_seen"):
+                    self.assertTrue(room[field])
+                    self.assertEqual(room["state"][field], room[field])
                 binding = f"room_id={room['room_id']}&founder_id={room['founder_id']}"
                 with (
                     patch.object(main, "stream_shark_reply", fake_stream),
@@ -139,10 +165,19 @@ class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
                             "founder_id": room["founder_id"],
                         })
                         self.assertEqual(socket.receive_json()["type"], "joined")
-                        self.assertEqual(socket.receive_json()["type"], "state")
+                        initial_state = socket.receive_json()
+                        self.assertEqual(initial_state["type"], "state")
+                        for field in ("title", "suspect_role", "what_happened", "where_seen"):
+                            self.assertTrue(initial_state["state"][field])
                         socket.send_json({"type": "start"})
                         self.assertEqual(socket.receive_json()["type"], "call_started")
                         self.assertEqual(socket.receive_json()["type"], "state")
+                        opening = socket.receive_json()
+                        self.assertEqual(opening["type"], "assistant")
+                        self.assertEqual(opening["shark"], 1)
+                        self.assertTrue(opening["text"].startswith("Detective Vance, Federal Crimes."))
+                        self.assertIn("where were you", opening["text"].lower())
+                        self.assertLessEqual(len(opening["text"].split()), 25)
                         socket.send_json({
                             "type": "turn",
                             "text": "We have 38 paying sites and $91,200 MRR.",
@@ -207,14 +242,110 @@ class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
         try:
             self.assertEqual(default_room.state["clock_seconds"], 90)
             self.assertEqual(test_room.state["clock_seconds"], 17)
+            self.assertIn(default_room.state["scenario"], main.CRIME_SCENARIOS)
+            self.assertIn(test_room.state["scenario"], main.CRIME_SCENARIOS)
+            for room in (default_room, test_room):
+                briefing = room.state["briefing"]
+                self.assertTrue(
+                    {"title", "suspect_role", "what_happened", "where_seen"}
+                    <= briefing.keys()
+                )
+                self.assertEqual(
+                    briefing["title"],
+                    room.state["scenario"].split(":", 1)[0],
+                )
+                self.assertEqual(len(briefing["what_happened"].split(".")), 2)
         finally:
             main.rooms.pop(default_room.pin, None)
             main.rooms.pop(test_room.pin, None)
             main.rooms_by_id.pop(default_room.room_id, None)
             main.rooms_by_id.pop(test_room.room_id, None)
 
+    async def test_each_new_room_gets_a_random_case_scenario(self):
+        for briefing in main.CRIME_BRIEFINGS:
+            greeting = main._opening_greeting({"briefing": briefing})
+            self.assertTrue(greeting.startswith("Detective Vance, Federal Crimes."))
+            self.assertLessEqual(len(greeting.split()), 25)
+            self.assertTrue(briefing["what_happened"].endswith("."))
+            self.assertTrue(briefing["where_seen"].endswith("."))
+
+        first_scenario, second_scenario = main.CRIME_SCENARIOS[:2]
+        with patch.object(
+            main.secrets,
+            "choice",
+            side_effect=[first_scenario, second_scenario],
+        ):
+            first = await main._create_room()
+            second = await main._create_room()
+
+        try:
+            self.assertEqual(first.state["scenario"], first_scenario)
+            self.assertEqual(second.state["scenario"], second_scenario)
+        finally:
+            for room in (first, second):
+                main.rooms.pop(room.pin, None)
+                main.rooms_by_id.pop(room.room_id, None)
+
 
 class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reply_tokens_reach_simulator_before_evaluation_finishes(self):
+        room = main.Room("4020", main._new_state())
+        room.state["call_started"] = True
+        room.state["status"] = "live"
+        evaluation_started = asyncio.Event()
+        release_evaluation = asyncio.Event()
+        release_second_token = asyncio.Event()
+        first_token_sent = asyncio.Event()
+        captured_tokens = []
+
+        async def fake_stream(*_args, **_kwargs):
+            yield "The station log "
+            await release_second_token.wait()
+            yield " confirms 11:58 PM."
+
+        async def fake_evaluate(*_args, **_kwargs):
+            evaluation_started.set()
+            await release_evaluation.wait()
+            return _evaluation()
+
+        async def capture_voice(token, last):
+            captured_tokens.append((token, last))
+            first_token_sent.set()
+
+        async def noop(*_args, **_kwargs):
+            return None
+
+        turn_task = None
+        try:
+            with (
+                patch.object(main, "stream_shark_reply", fake_stream),
+                patch.object(main, "evaluate_turn", fake_evaluate),
+                patch.object(main, "_start_clock", new=lambda _room: None),
+                patch.object(main, "_broadcast_state", noop),
+                patch.object(main, "_send_simulators", noop),
+            ):
+                turn_task = asyncio.create_task(
+                    main._record_turn(
+                        room,
+                        "I was at the station at 11:58 PM.",
+                        capture_voice,
+                        None,
+                    )
+                )
+                await asyncio.wait_for(evaluation_started.wait(), timeout=1)
+                await asyncio.wait_for(first_token_sent.wait(), timeout=1)
+                self.assertFalse(release_evaluation.is_set())
+                self.assertEqual(captured_tokens[0], ("The station log ", False))
+                release_evaluation.set()
+                release_second_token.set()
+                await turn_task
+            self.assertTrue(any(last for _, last in captured_tokens))
+        finally:
+            if turn_task is not None and not turn_task.done():
+                release_evaluation.set()
+                release_second_token.set()
+                await turn_task
+
     async def test_elena_takeover_uses_exact_conversation_relay_config(self):
         room = main.Room("4021", main._new_state())
         room.state["deal_meter"] = 74
@@ -236,7 +367,7 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
             return None
 
         with (
-            patch.dict("os.environ", {"ELENA_VOICE_ID": "custom-elena-voice"}),
+            patch.dict("os.environ", {"ROSTOVA_VOICE_ID": "custom-rostova-voice"}),
             patch.object(main, "stream_shark_reply", fake_stream),
             patch.object(main, "evaluate_turn", fake_evaluate),
             patch.object(main, "_start_clock", new=lambda _room: None),
@@ -253,7 +384,7 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
                 "language": {
                     "code": "en-US",
                     "ttsProvider": "ElevenLabs",
-                    "voice": "custom-elena-voice",
+                    "voice": "custom-rostova-voice",
                 },
             },
             relay_messages,
