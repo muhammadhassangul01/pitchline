@@ -290,6 +290,7 @@
       const briefing = roomState.briefing || data.briefing || {};
       return {
         ...roomState,
+        scenario_id: roomState.scenario_id || data.scenario_id || briefing.scenario_id,
         title: roomState.title || data.title || briefing.title || DEFAULT_BRIEFING.title,
         suspect_role: roomState.suspect_role || data.suspect_role || briefing.suspect_role || DEFAULT_BRIEFING.suspect_role,
         what_happened: roomState.what_happened || data.what_happened || briefing.what_happened || DEFAULT_BRIEFING.what_happened,

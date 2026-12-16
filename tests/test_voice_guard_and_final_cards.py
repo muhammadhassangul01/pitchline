@@ -232,28 +232,26 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
                 False,
             ),
         )
-        config_index = next(
+        self.assertFalse(
+            any(event[0] == "relay" and event[1]["type"] == "config" for event in events)
+        )
+        fragment_index = next(
             index
             for index, event in enumerate(events)
-            if event[0] == "relay" and event[1]["type"] == "config"
+            if event == ("voice", main.VANCE_TAKEOVER_FRAGMENT, True)
         )
-        self.assertEqual(events[config_index][1]["language"]["ttsProvider"], "ElevenLabs")
         hijack_index = next(
             index
             for index, event in enumerate(events)
             if event == ("voice", main.ROSTOVA_TAKEOVER_LINE, True)
         )
-        self.assertGreater(hijack_index, config_index)
-        self.assertEqual(
-            sum(event[0] == "relay" and event[1]["type"] == "config" for event in events),
-            1,
-        )
+        self.assertEqual(hijack_index, fragment_index + 1)
         self.assertEqual(
             sum(
                 event[0] == "voice" and event[1] == main.VANCE_TAKEOVER_FRAGMENT
                 for event in events
             ),
-            0,
+            1,
         )
         self.assertEqual(room.state["active_shark"], 2)
         self.assertTrue(room.state["takeover_logged"])

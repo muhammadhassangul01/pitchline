@@ -89,6 +89,7 @@ CRIME_SCENARIOS = (
 )
 CRIME_BRIEFINGS = (
     {
+        "scenario_id": "meridian-bank-vault-heist",
         "title": "Meridian Bank Vault Heist",
         "suspect_role": "Night-Shift Security Contractor",
         "what_happened": "The reserve vault was emptied at 12:04 AM.",
@@ -99,6 +100,7 @@ CRIME_BRIEFINGS = (
         ),
     },
     {
+        "scenario_id": "sabotaged-ai-data-center",
         "title": "Sabotaged AI Data Center",
         "suspect_role": "Overnight Infrastructure Technician",
         "what_happened": "A cooling-system override shut down the regional AI data center at 12:04 AM.",
@@ -109,6 +111,7 @@ CRIME_BRIEFINGS = (
         ),
     },
     {
+        "scenario_id": "stolen-defense-prototype",
         "title": "Stolen Defense Prototype",
         "suspect_role": "Classified Flight-Test Pilot",
         "what_happened": "A classified drone prototype vanished during a midnight blackout.",
@@ -120,6 +123,25 @@ CRIME_BRIEFINGS = (
     },
 )
 BRIEFING_FIELDS = ("suspect_role", "what_happened", "where_seen")
+CONVERSATION_RELAY_ATTRIBUTES = {
+    "interruptible": "any",
+    "interrupt_sensitivity": "medium",
+    "report_input_during_agent_speech": "speech",
+    "preemptible": "false",
+    "echo_prompt_filtering": "true",
+    "ignoreBackchannel": "true",
+    "turn_detection": "true",
+    "turn_min_silence": "650",
+    "speechTimeout": "1500",
+    "eotThreshold": "0.8",
+    "application_reconnect": "true",
+    "events": "speaker-events config-updated",
+}
+TWILIO_TTS_PROVIDER = "ElevenLabs"
+TWILIO_VOICE_IDS = {
+    "en-US": ("VANCE_VOICE_ID", "pNInz6obpgDQGcFmaJgB"),
+    "en-GB": ("ROSTOVA_VOICE_ID", "EXAVQu4vr4xnSDxMaL"),
+}
 SILENCE_JAB = "Hello? The timeline is still running—where were you when the alarm tripped?"
 VANCE_TAKEOVER_FRAGMENT = "All right, your timeline holds up, and that witness checks out, but—"
 ROSTOVA_TAKEOVER_LINE = "Step back, Vance—Federal jurisdiction now."
@@ -129,9 +151,21 @@ ROSTOVA_DEAL_CLOSING_LINE = "Your immunity is granted. The case is closed—chec
 def _ensure_briefing(state: dict[str, Any]) -> dict[str, Any]:
     scenario = state.get("scenario")
     existing = state.get("briefing")
-    try:
-        scenario_index = CRIME_SCENARIOS.index(scenario)
-    except ValueError:
+    scenario_id = state.get("scenario_id")
+    scenario_index = next(
+        (
+            index
+            for index, default in enumerate(CRIME_BRIEFINGS)
+            if default["scenario_id"] == scenario_id
+        ),
+        None,
+    )
+    if scenario_index is None:
+        try:
+            scenario_index = CRIME_SCENARIOS.index(scenario)
+        except ValueError:
+            scenario_index = None
+    if scenario_index is None:
         existing_title = state.get("title") or (
             existing.get("title") if isinstance(existing, dict) else None
         )
@@ -157,8 +191,37 @@ def _ensure_briefing(state: dict[str, Any]) -> dict[str, Any]:
     for key in (*BRIEFING_FIELDS, "title"):
         briefing[key] = state.get(key) or briefing[key]
         state[key] = briefing[key]
+    state["scenario_id"] = briefing["scenario_id"]
+    state["scenario"] = CRIME_SCENARIOS[scenario_index]
     state["briefing"] = briefing
     return briefing
+
+
+def _voice_id(language_code: str) -> str:
+    environment_name, default = TWILIO_VOICE_IDS[language_code]
+    if language_code == "en-GB":
+        return os.getenv(environment_name, os.getenv("ELENA_VOICE_ID", default))
+    return os.getenv(environment_name, default)
+
+
+def _set_room_scenario(room: "Room", scenario_id: str) -> bool:
+    scenario_index = next(
+        (
+            index
+            for index, briefing in enumerate(CRIME_BRIEFINGS)
+            if briefing["scenario_id"] == scenario_id
+        ),
+        None,
+    )
+    if scenario_index is None:
+        return False
+    briefing = copy.deepcopy(CRIME_BRIEFINGS[scenario_index])
+    room.state["scenario_id"] = briefing["scenario_id"]
+    room.state["scenario"] = CRIME_SCENARIOS[scenario_index]
+    room.state["briefing"] = briefing
+    for field_name in (*BRIEFING_FIELDS, "title"):
+        room.state[field_name] = briefing[field_name]
+    return True
 
 
 @dataclass
@@ -395,6 +458,7 @@ def _room_document(room: Room) -> dict[str, Any]:
         "pin": room.pin,
         "room_id": room.room_id,
         "founder_id": room.founder_id,
+        "scenario_id": snapshot["scenario_id"],
         "title": snapshot["title"],
         "suspect_role": snapshot["suspect_role"],
         "what_happened": snapshot["what_happened"],
@@ -659,7 +723,12 @@ async def _finish_room(
     await _broadcast_state(room)
     await _send_relays(
         room,
-        {"type": "text", "token": closing_line, "last": True},
+        {
+            "type": "text",
+            "token": closing_line,
+            "last": True,
+            "lang": "en-GB" if active_shark == 2 else "en-US",
+        },
     )
     await _send_simulators(
         room,
@@ -729,6 +798,9 @@ async def _record_turn(
     user_text: str,
     send_voice: Callable[[str, bool], Awaitable[None]],
     interrupted_utterance: str | None,
+    *,
+    send_voice_for_agent: Callable[[str, bool, int], Awaitable[None]] | None = None,
+    get_interrupted_reply: Callable[[], str | None] | None = None,
 ) -> None:
     async with room.lock:
         if room.state["ended"]:
@@ -763,11 +835,14 @@ async def _record_turn(
     _start_clock(room)
     await _broadcast_state(room)
 
-    async def send_if_open(token: str, last: bool) -> bool:
+    async def send_if_open(token: str, last: bool, agent: int = active_shark) -> bool:
         async with room.lock:
             if room.state["ended"]:
                 return False
-            await send_voice(token, last)
+            if send_voice_for_agent is None:
+                await send_voice(token, last)
+            else:
+                await send_voice_for_agent(token, last, agent)
             return True
 
     reply_started = False
@@ -902,11 +977,15 @@ async def _record_turn(
             await send_if_open(
                 "I'm having trouble with the line. Please try that again.",
                 True,
+                active_shark,
             )
         except (WebSocketDisconnect, RuntimeError, OSError):
             pass
     else:
         reply, reply_delivered = reply_result
+    interrupted_reply = get_interrupted_reply() if get_interrupted_reply else None
+    if interrupted_reply:
+        reply = interrupted_reply
 
     if isinstance(evaluation_result, BaseException):
         print(
@@ -1015,39 +1094,28 @@ async def _record_turn(
                 room,
                 {"type": "assistant", "text": reply, "shark": active_shark},
             )
-        if not reply_started:
-            await send_if_open(VANCE_TAKEOVER_FRAGMENT, True)
-        await _send_relays(
-            room,
-            {
-                "type": "config",
-                "language": {
-                    "code": "en-US",
-                    "ttsProvider": "ElevenLabs",
-                    "voice": os.getenv(
-                        "ROSTOVA_VOICE_ID",
-                        os.getenv("ELENA_VOICE_ID", "EXAVQu4vr4xnSDxMaL"),
-                    ),
-                },
-            },
-        )
+        await send_if_open(VANCE_TAKEOVER_FRAGMENT, True, 1)
         hijack_line = guard_voice_reply(
             ROSTOVA_TAKEOVER_LINE
         )
-        await send_if_open(hijack_line, True)
+        await send_if_open(hijack_line, True, 2)
         async with room.lock:
             if room.state["status"] not in {"closing", "ended"}:
-                if not reply_started:
-                    room.state["history"].append(
-                        {
-                            "role": "assistant",
-                            "text": VANCE_TAKEOVER_FRAGMENT,
-                            "shark": 1,
-                        }
-                    )
+                room.state["history"].append(
+                    {
+                        "role": "assistant",
+                        "text": VANCE_TAKEOVER_FRAGMENT,
+                        "shark": 1,
+                    }
+                )
                 room.state["history"].append(
                     {"role": "assistant", "text": hijack_line, "shark": 2}
                 )
+                interrupted_reply = (
+                    get_interrupted_reply() if get_interrupted_reply else None
+                )
+                if interrupted_reply:
+                    room.state["history"][-1]["text"] = interrupted_reply
         reply = ""
         await _broadcast_state(room)
 
@@ -1107,10 +1175,10 @@ async def home() -> FileResponse:
 
 @app.post("/twiml")
 async def twiml(request: Request) -> Response:
+    body = (await request.body()).decode("utf-8")
+    parameters = FormData(parse_qsl(body, keep_blank_values=True))
     auth_token = os.getenv("TWILIO_AUTH_TOKEN")
     if auth_token:
-        body = (await request.body()).decode("utf-8")
-        parameters = FormData(parse_qsl(body, keep_blank_values=True))
         signature = request.headers.get("X-Twilio-Signature", "")
         if not signature or not RequestValidator(auth_token).validate(
             str(request.url),
@@ -1118,16 +1186,6 @@ async def twiml(request: Request) -> Response:
             signature,
         ):
             raise HTTPException(status_code=403, detail="Invalid Twilio signature")
-
-    interrupt_sensitivity = os.getenv(
-        "TWILIO_INTERRUPT_SENSITIVITY",
-        "medium",
-    ).strip().lower()
-    if interrupt_sensitivity not in {"low", "medium", "high"}:
-        raise HTTPException(
-            status_code=500,
-            detail="TWILIO_INTERRUPT_SENSITIVITY must be low, medium, or high",
-        )
 
     relay_scheme = "wss" if request.url.scheme == "https" else "ws"
     relay_url = request.url.replace(
@@ -1137,10 +1195,8 @@ async def twiml(request: Request) -> Response:
         fragment="",
     )
     response = VoiceResponse()
-    response.connect().conversation_relay(
+    relay = response.connect().conversation_relay(
         url=str(relay_url),
-        interruptible=True,
-        interrupt_sensitivity=interrupt_sensitivity,
         welcome_greeting=os.getenv(
             "DETECTIVE_VANCE_WELCOME_GREETING",
             os.getenv(
@@ -1148,7 +1204,20 @@ async def twiml(request: Request) -> Response:
                 "Detective Vance, Federal Crimes. Enter your four-digit case PIN.",
             ),
         ),
+        **CONVERSATION_RELAY_ATTRIBUTES,
     )
+    for language_code in ("en-US", "en-GB"):
+        relay.language(
+            code=language_code,
+            tts_provider=TWILIO_TTS_PROVIDER,
+            voice=_voice_id(language_code),
+        )
+    for parameter_name in ("room_id", "scenario_id"):
+        parameter_value = parameters.get(parameter_name) or request.query_params.get(
+            parameter_name
+        )
+        if parameter_value:
+            relay.parameter(name=parameter_name, value=parameter_value)
     return Response(content=str(response), media_type="application/xml")
 
 
@@ -1481,14 +1550,26 @@ async def twilio_socket(websocket: WebSocket) -> None:
     call_sid: str | None = None
     caller_memory_task: asyncio.Task | None = None
     voice_buffer = ""
+    voice_buffer_agent = 1
+    voice_playback_words = 0
     silence_task: asyncio.Task | None = None
+    playback_fallback_task: asyncio.Task | None = None
+    awaiting_agent_playback = False
+    playback_fallback_used = False
     silence_jabs_sent = 0
+    interrupted_assistant_text: str | None = None
 
     def cancel_silence_timer() -> None:
-        nonlocal silence_task
+        nonlocal silence_task, playback_fallback_task
+        nonlocal awaiting_agent_playback, playback_fallback_used
         if silence_task is not None and not silence_task.done():
             silence_task.cancel()
         silence_task = None
+        if playback_fallback_task is not None and not playback_fallback_task.done():
+            playback_fallback_task.cancel()
+        playback_fallback_task = None
+        awaiting_agent_playback = False
+        playback_fallback_used = False
 
     def arm_silence_timer() -> None:
         nonlocal silence_task, silence_jabs_sent
@@ -1526,6 +1607,35 @@ async def twilio_socket(websocket: WebSocket) -> None:
                 silence_jabs_sent += 1
 
         silence_task = asyncio.create_task(monitor_silence())
+
+    def arm_playback_fallback(word_count: int) -> None:
+        nonlocal playback_fallback_task, awaiting_agent_playback
+        nonlocal playback_fallback_used
+        if playback_fallback_task is not None and not playback_fallback_task.done():
+            playback_fallback_task.cancel()
+        awaiting_agent_playback = True
+        playback_fallback_used = False
+
+        async def wait_for_estimated_playback() -> None:
+            nonlocal awaiting_agent_playback, playback_fallback_task
+            nonlocal playback_fallback_used
+            try:
+                await asyncio.sleep(max(0.5, word_count / 2.5))
+            except asyncio.CancelledError:
+                return
+            if awaiting_agent_playback:
+                awaiting_agent_playback = False
+                playback_fallback_task = None
+                arm_silence_timer()
+                playback_fallback_used = True
+
+        playback_fallback_task = asyncio.create_task(wait_for_estimated_playback())
+
+    def cancel_jab_countdown() -> None:
+        nonlocal silence_task
+        if silence_task is not None and not silence_task.done():
+            silence_task.cancel()
+        silence_task = None
 
     async def load_caller_memory(caller_id: str) -> None:
         try:
@@ -1600,6 +1710,8 @@ async def twilio_socket(websocket: WebSocket) -> None:
     async def process_prompt(user_text: str, interrupted: str | None) -> None:
         cancel_silence_timer()
         async with turn_lock:
+            nonlocal interrupted_assistant_text
+            interrupted_assistant_text = None
             if caller_memory_task is not None and (
                 room is None or not room.state.get("caller_memory")
             ):
@@ -1613,7 +1725,14 @@ async def twilio_socket(websocket: WebSocket) -> None:
                 return
             active_room.relays.add(websocket)
             try:
-                await _record_turn(active_room, user_text, send_voice, interrupted)
+                await _record_turn(
+                    active_room,
+                    user_text,
+                    send_voice,
+                    interrupted,
+                    send_voice_for_agent=send_voice_for_agent,
+                    get_interrupted_reply=lambda: interrupted_assistant_text,
+                )
             except Exception:
                 logger.exception("Could not process Twilio voice prompt")
                 try:
@@ -1623,15 +1742,18 @@ async def twilio_socket(websocket: WebSocket) -> None:
             finally:
                 if room is not None and room is not active_room:
                     await transfer_room_state(active_room, room)
-                if room is not None and not room.state["ended"]:
-                    arm_silence_timer()
 
     async def send_message(message: dict[str, Any]) -> None:
         async with unpaired_send_lock:
             await websocket.send_json(message)
 
-    async def send_voice(token: str, last: bool) -> None:
-        nonlocal voice_buffer
+    async def send_voice(token: str, last: bool, agent: int | None = None) -> None:
+        nonlocal voice_buffer, voice_buffer_agent, voice_playback_words
+        selected_agent = agent or (
+            room.state["active_shark"] if room is not None else 1
+        )
+        if not voice_buffer:
+            voice_buffer_agent = selected_agent
         voice_buffer += token
         if not last and (
             not voice_buffer[-1:].isspace()
@@ -1642,7 +1764,22 @@ async def twilio_socket(websocket: WebSocket) -> None:
             return
         outgoing = voice_buffer
         voice_buffer = ""
-        await send_message({"type": "text", "token": outgoing, "last": last})
+        await send_message(
+            {
+                "type": "text",
+                "token": outgoing,
+                "last": last,
+                "lang": "en-GB" if voice_buffer_agent == 2 else "en-US",
+            }
+        )
+        voice_playback_words += len(outgoing.split())
+        if last:
+            word_count = voice_playback_words
+            voice_playback_words = 0
+            arm_playback_fallback(word_count)
+
+    async def send_voice_for_agent(token: str, last: bool, agent: int) -> None:
+        await send_voice(token, last, agent)
 
     try:
         while True:
@@ -1651,7 +1788,15 @@ async def twilio_socket(websocket: WebSocket) -> None:
             if event == "setup":
                 custom = message.get("customParameters") or {}
                 pin = str(custom.get("pin", "")).strip()
-                candidate = _room_for(pin) if len(pin) == 4 and pin.isdigit() else None
+                requested_room_id = str(custom.get("room_id", "")).strip()
+                scenario_id = str(custom.get("scenario_id", "")).strip()
+                candidate = (
+                    _room_for(requested_room_id)
+                    if requested_room_id
+                    else _room_for(pin)
+                    if len(pin) == 4 and pin.isdigit()
+                    else None
+                )
                 call_sid = str(message.get("callSid", "")).strip() or call_sid
                 caller_id = str(
                     message.get("caller_id")
@@ -1659,7 +1804,11 @@ async def twilio_socket(websocket: WebSocket) -> None:
                     or message.get("from")
                     or ""
                 ).strip()
-                if candidate is not None:
+                if requested_room_id and candidate is None:
+                    await send_message(
+                        {"type": "error", "message": "The requested call room was not found."}
+                    )
+                elif candidate is not None:
                     await bind_room(candidate)
                     memory = custom.get("callerMemory") or custom.get("caller_memory")
                     if memory:
@@ -1669,6 +1818,8 @@ async def twilio_socket(websocket: WebSocket) -> None:
                             )
                 elif not pin and room is None:
                     room = await _create_room()
+                    if scenario_id:
+                        _set_room_scenario(room, scenario_id)
                     auto_created_room = True
                     room.socket_send_locks[websocket] = unpaired_send_lock
                     if call_sid:
@@ -1690,6 +1841,7 @@ async def twilio_socket(websocket: WebSocket) -> None:
                         )
                 continue
             if event == "dtmf":
+                cancel_silence_timer()
                 digit = str(message.get("digit", "")).strip()
                 if digit == "#":
                     pin_digits = ""
@@ -1710,11 +1862,38 @@ async def twilio_socket(websocket: WebSocket) -> None:
                     message.get("utteranceUntilInterrupt", "")
                 ).strip()
                 if room is not None and interrupted_utterance:
+                    interrupted_assistant_text = interrupted_utterance
+                    history_updated = False
+                    async with room.lock:
+                        history = room.state["history"]
+                        if history and history[-1].get("role") == "assistant":
+                            history[-1]["text"] = interrupted_utterance
+                            history_updated = True
+                    if history_updated:
+                        await _broadcast_state(room)
                     await _notify(
                         room,
                         f"Founder interrupted: “{interrupted_utterance}”",
                         "warning",
                     )
+                continue
+            if event == "speaker-events":
+                speaking_value = message.get("agentSpeaking")
+                agent_speaking = speaking_value is True or str(
+                    speaking_value
+                ).lower() == "true"
+                if agent_speaking:
+                    cancel_jab_countdown()
+                    if playback_fallback_used:
+                        playback_fallback_used = False
+                        arm_playback_fallback(0)
+                elif awaiting_agent_playback or playback_fallback_used:
+                    awaiting_agent_playback = False
+                    playback_fallback_used = False
+                    if playback_fallback_task is not None and not playback_fallback_task.done():
+                        playback_fallback_task.cancel()
+                    playback_fallback_task = None
+                    arm_silence_timer()
                 continue
             if event == "prompt":
                 cancel_silence_timer()

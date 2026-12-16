@@ -348,10 +348,11 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
                 release_second_token.set()
                 await turn_task
 
-    async def test_elena_takeover_uses_exact_conversation_relay_config(self):
+    async def test_rostova_takeover_uses_per_frame_agent_identity(self):
         room = main.Room("4021", main._new_state())
         room.state["deal_meter"] = 74
         relay_messages = []
+        voice_messages = []
 
         async def fake_stream(*_args, **_kwargs):
             yield "Let us talk about the offer."
@@ -368,6 +369,9 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
         async def send_voice(*_args, **_kwargs):
             return None
 
+        async def send_voice_for_agent(token, last, agent):
+            voice_messages.append((token, last, agent))
+
         with (
             patch.dict("os.environ", {"ROSTOVA_VOICE_ID": "custom-rostova-voice"}),
             patch.object(main, "stream_shark_reply", fake_stream),
@@ -378,19 +382,17 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main, "_send_relays", capture_relays),
             patch.object(main, "_broadcast", noop),
         ):
-            await main._record_turn(room, "We have customers.", send_voice, None)
+            await main._record_turn(
+                room,
+                "We have customers.",
+                send_voice,
+                None,
+                send_voice_for_agent=send_voice_for_agent,
+            )
 
-        self.assertIn(
-            {
-                "type": "config",
-                "language": {
-                    "code": "en-US",
-                    "ttsProvider": "ElevenLabs",
-                    "voice": "custom-rostova-voice",
-                },
-            },
-            relay_messages,
-        )
+        self.assertEqual(relay_messages, [])
+        self.assertIn((main.VANCE_TAKEOVER_FRAGMENT, True, 1), voice_messages)
+        self.assertIn((main.ROSTOVA_TAKEOVER_LINE, True, 2), voice_messages)
 
     def test_twilio_direct_dialin_creates_room_and_pin_digit_rebinds_relay(self):
         with TestClient(main.app) as client:
@@ -477,6 +479,13 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
                             "clock_limit_seconds": 90,
                         }
                     )
+                    expected_briefing = main.CRIME_BRIEFINGS[1]
+                    self.assertTrue(
+                        main._set_room_scenario(
+                            direct_room,
+                            expected_briefing["scenario_id"],
+                        )
+                    )
 
                     for digit in browser_room["pin"]:
                         caller.send_json({"type": "dtmf", "digit": digit})
@@ -492,8 +501,140 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(state["green_flags"], ["Revenue doubled."])
             self.assertEqual(state["active_shark"], 2)
             self.assertEqual(state["clock_seconds"], 37)
+            self.assertEqual(state["scenario_id"], expected_briefing["scenario_id"])
+            for field in ("title", "suspect_role", "what_happened", "where_seen"):
+                self.assertEqual(state[field], expected_briefing[field])
             self.assertEqual(state["room_id"], browser_room["room_id"])
             self.assertEqual(state["founder_id"], browser_room["founder_id"])
+
+            main.rooms.pop(browser_room["pin"], None)
+            main.rooms_by_id.pop(browser_room["room_id"], None)
+
+    def test_twilio_interrupt_truncates_latest_assistant_history(self):
+        original_pins = set(main.rooms)
+        with TestClient(main.app) as client:
+            with (
+                patch.object(main, "_start_clock", new=lambda _room: None),
+                client.websocket_connect("/ws/twilio") as socket,
+            ):
+                socket.send_json({"type": "setup", "customParameters": {}})
+                socket.receive_json()
+                direct_pin = next(pin for pin in main.rooms if pin not in original_pins)
+                room = main.rooms[direct_pin]
+                room.state["history"] = [
+                    {"role": "user", "text": "Where were you?"},
+                    {"role": "assistant", "text": "You were seen leaving the vault."},
+                ]
+
+                socket.send_json(
+                    {
+                        "type": "interrupt",
+                        "utteranceUntilInterrupt": "You were seen",
+                    }
+                )
+                time.sleep(0.05)
+
+                self.assertEqual(
+                    room.state["history"][-1]["text"],
+                    "You were seen",
+                )
+            main.rooms.pop(direct_pin, None)
+            main.rooms_by_id.pop(room.room_id, None)
+
+    def test_twilio_collision_switches_language_on_consecutive_last_frames(self):
+        async def fake_stream(*_args, **_kwargs):
+            yield "The timeline is credible."
+
+        async def fake_evaluate(*_args, **_kwargs):
+            return _evaluation(deal_meter_delta=10)
+
+        with TestClient(main.app) as client:
+            browser_room = client.post("/api/room").json()
+            room = main.rooms[browser_room["pin"]]
+            room.state["deal_meter"] = 70
+            with (
+                patch.object(main, "_start_clock", new=lambda _room: None),
+                patch.object(main, "stream_shark_reply", fake_stream),
+                patch.object(main, "evaluate_turn", fake_evaluate),
+                client.websocket_connect("/ws/twilio") as socket,
+            ):
+                socket.send_json(
+                    {
+                        "type": "setup",
+                        "customParameters": {"pin": browser_room["pin"]},
+                    }
+                )
+                socket.receive_json()
+                socket.send_json(
+                    {"type": "prompt", "voicePrompt": "I have an alibi."}
+                )
+                frames = []
+                deadline = time.monotonic() + 4
+                while time.monotonic() < deadline:
+                    frame = socket.receive_json()
+                    frames.append(frame)
+                    if frame.get("token") == main.ROSTOVA_TAKEOVER_LINE:
+                        break
+
+            fragment = next(
+                index
+                for index, frame in enumerate(frames)
+                if frame.get("token") == main.VANCE_TAKEOVER_FRAGMENT
+            )
+            hijack = next(
+                index
+                for index, frame in enumerate(frames)
+                if frame.get("token") == main.ROSTOVA_TAKEOVER_LINE
+            )
+            self.assertEqual(hijack, fragment + 1)
+            self.assertEqual(frames[fragment]["lang"], "en-US")
+            self.assertTrue(frames[fragment]["last"])
+            self.assertEqual(frames[hijack]["lang"], "en-GB")
+            self.assertTrue(frames[hijack]["last"])
+            main.rooms.pop(browser_room["pin"], None)
+            main.rooms_by_id.pop(room.room_id, None)
+
+    def test_twilio_silence_countdown_waits_for_speaker_events_off(self):
+        silence_started = threading.Event()
+
+        async def fake_stream(*_args, **_kwargs):
+            yield "Please explain."
+
+        async def fake_evaluate(*_args, **_kwargs):
+            return _evaluation()
+
+        async def observe_silence(*_args, **_kwargs):
+            silence_started.set()
+            await asyncio.Event().wait()
+
+        with TestClient(main.app) as client:
+            browser_room = client.post("/api/room").json()
+            with (
+                patch.object(main, "_start_clock", new=lambda _room: None),
+                patch.object(main, "stream_shark_reply", fake_stream),
+                patch.object(main, "evaluate_turn", fake_evaluate),
+                patch.object(main, "_silence_jabs", observe_silence),
+                client.websocket_connect("/ws/twilio") as socket,
+            ):
+                socket.send_json(
+                    {
+                        "type": "setup",
+                        "customParameters": {"pin": browser_room["pin"]},
+                    }
+                )
+                socket.receive_json()
+                socket.send_json(
+                    {"type": "prompt", "voicePrompt": "I was at home."}
+                )
+                while not socket.receive_json().get("last"):
+                    pass
+                time.sleep(0.1)
+                self.assertFalse(silence_started.is_set())
+
+                socket.send_json(
+                    {"type": "speaker-events", "agentSpeaking": False}
+                )
+                self.assertTrue(silence_started.wait(timeout=2))
 
             main.rooms.pop(browser_room["pin"], None)
             main.rooms_by_id.pop(browser_room["room_id"], None)
