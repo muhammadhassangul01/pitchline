@@ -104,3 +104,30 @@ test("speech boundary exposes the exact text spoken so far for barge-in", () => 
 
   assert.equal(spokenIndex, 12);
 });
+
+test("live transcript and case signals append without replacing selectable content", () => {
+  const html = readFileSync(join(__dirname, "../static/index.html"), "utf8");
+  const flagsRenderer = html.slice(
+    html.indexOf("function renderFlags"),
+    html.indexOf("function createTranscriptRow")
+  );
+  const transcriptRenderer = html.slice(
+    html.indexOf("function renderTranscript"),
+    html.indexOf("function updateClock")
+  );
+  const clockRenderer = html.slice(
+    html.indexOf("function updateClock"),
+    html.indexOf("function resetRenderedRoom")
+  );
+
+  assert.match(html, /#transcript,\s*#transcript \* \{[^}]*user-select:\s*text/);
+  assert.match(flagsRenderer, /rendered\.has\(key\)/);
+  assert.match(flagsRenderer, /list\.append\(item\)/);
+  assert.doesNotMatch(flagsRenderer, /replaceChildren|innerHTML/);
+  assert.match(transcriptRenderer, /renderedTranscriptKeys\.has\(key\)/);
+  assert.match(transcriptRenderer, /area\.append\(createTranscriptRow\(line\)\)/);
+  assert.match(transcriptRenderer, /partialReplyTextNode\.appendData\(addition\)/);
+  assert.doesNotMatch(transcriptRenderer, /replaceChildren|innerHTML/);
+  assert.match(clockRenderer, /\$\("clockValue"\)\.textContent\s*=/);
+  assert.doesNotMatch(clockRenderer, /transcript|redFlags|greenFlags|innerHTML|replaceChildren/);
+});

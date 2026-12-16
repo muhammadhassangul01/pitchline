@@ -33,6 +33,7 @@
     #briefingRole, #briefingCrime, #briefingWhere { color:#f1f5f9; font-size:14.5px; line-height:1.55; }
     #transcript p { color:#e7edf7; font-size:15px; line-height:1.65; }
     #transcript span { font-size:12px; font-weight:600; }
+    #transcript, #transcript * { user-select:text; -webkit-user-select:text; }
     #redFlags, #greenFlags { color:#e7edf7; font-size:14px; }
     #dealBar { background:linear-gradient(90deg,#39c8ed,var(--meter-color,#45ddff)); border-radius:999px; }
     #transcript { display:flex; flex-direction:column; }
@@ -216,6 +217,12 @@
     let partialReply = "";
     let partialReplyShark = 1;
     let waveformStopTimeout;
+    const renderedTranscriptKeys = new Set();
+    const renderedAlertKeys = new Set();
+    const renderedFlagKeys = { red: new Set(), green: new Set() };
+    let partialReplyNode = null;
+    let partialReplyTextNode = null;
+    let partialReplyRenderedLength = 0;
     const phoneCall = window.PitchLinePhoneCall.createPhoneCallController({
       document,
       onTranscript: (text) => {
@@ -299,7 +306,11 @@
     }
 
     function appendFeed(message, level = "info") {
+      const key = String(message);
+      if (renderedAlertKeys.has(key)) return;
+      renderedAlertKeys.add(key);
       const feed = $("transcript");
+      $("wiretapReady")?.remove();
       const row = document.createElement("div");
       row.className = "flag-item flex gap-3";
       const speaker = document.createElement("span");
@@ -315,18 +326,13 @@
 
     function renderFlags(target, flags, kind) {
       const list = $(target);
-      list.replaceChildren();
+      const items = Array.isArray(flags) ? flags : [];
+      const rendered = renderedFlagKeys[kind];
       const count = $(kind === "red" ? "redCount" : "greenCount");
-      count.textContent = String(flags.length);
-      const items = flags.slice(-8).reverse();
-      if (!items.length) {
-        const empty = document.createElement("li");
-        empty.className = "text-sm text-slate-500";
-        empty.textContent = kind === "red" ? "No contradictions recorded yet." : "No verified evidence recorded yet.";
-        list.append(empty);
-        return;
-      }
-      items.forEach((flag) => {
+      if (count.textContent !== String(items.length)) count.textContent = String(items.length);
+      items.forEach((flag, index) => {
+        const key = `${index}:${flag}`;
+        if (rendered.has(key)) return;
         const item = document.createElement("li");
         item.className = "flag-item flex items-start gap-2 leading-relaxed";
         const mark = document.createElement("span");
@@ -336,42 +342,100 @@
         label.textContent = flag;
         item.append(mark, label);
         list.append(item);
+        rendered.add(key);
       });
+    }
+
+    function createTranscriptRow(line) {
+      const row = document.createElement("div");
+      row.className = "flex items-start gap-3 border-b border-slate-700/30 pb-4 last:border-b-0";
+      const founder = line.role === "user";
+      const agent = line.shark === 2;
+      const role = document.createElement("span");
+      role.className = `telemetry mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] ${founder ? "border-amber-300/20 bg-amber-300/[.05] text-amber-200" : agent ? "border-rose-300/20 bg-rose-300/[.06] text-rose-200" : "border-cyan-300/20 bg-cyan-300/[.05] text-cyan-200"}`;
+      role.textContent = founder ? "You" : (agent ? "Agent Rostova" : "Det. Vance");
+      const text = document.createElement("p");
+      text.className = `min-w-0 text-[15px] leading-relaxed ${founder ? "text-slate-200" : "text-slate-100"}`;
+      text.textContent = line.text;
+      row.append(role, text);
+      return row;
+    }
+
+    function createPartialReplyRow() {
+      const row = document.createElement("div");
+      row.className = "flex items-start gap-3 border-b border-slate-700/30 pb-4";
+      const role = document.createElement("span");
+      role.className = `telemetry mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] ${partialReplyShark === 2 ? "border-rose-300/20 bg-rose-300/[.06] text-rose-200" : "border-cyan-300/20 bg-cyan-300/[.05] text-cyan-200"}`;
+      role.textContent = partialReplyShark === 2 ? "Agent Rostova" : "Det. Vance";
+      const text = document.createElement("p");
+      text.className = "text-[15px] leading-relaxed text-slate-100";
+      partialReplyTextNode = document.createTextNode("");
+      text.append(partialReplyTextNode);
+      row.append(role, text);
+      return row;
     }
 
     function renderTranscript(history, alerts = []) {
       const area = $("transcript");
-      area.replaceChildren();
-      if (!history.length && !partialReply) {
+      const wasAtBottom = area.scrollHeight - area.scrollTop - area.clientHeight < 48;
+      let changed = false;
+      const hasContent = history.length || partialReply || alerts.length;
+      const ready = $("wiretapReady");
+      if (hasContent) {
+        if (ready) ready.remove();
+      } else if (!ready && !area.children.length) {
         area.append($("wiretapReadyTemplate").content.cloneNode(true));
       }
-      history.slice(-30).forEach((line) => {
-        const row = document.createElement("div");
-        row.className = "flex items-start gap-3 border-b border-slate-700/30 pb-4 last:border-b-0";
-        const role = document.createElement("span");
-        const founder = line.role === "user";
-        const agent = line.shark === 2;
-        role.className = `telemetry mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] ${founder ? "border-amber-300/20 bg-amber-300/[.05] text-amber-200" : agent ? "border-rose-300/20 bg-rose-300/[.06] text-rose-200" : "border-cyan-300/20 bg-cyan-300/[.05] text-cyan-200"}`;
-        role.textContent = founder ? "You" : (agent ? "Agent Rostova" : "Det. Vance");
-        const text = document.createElement("p");
-        text.className = `min-w-0 text-[15px] leading-relaxed ${founder ? "text-slate-200" : "text-slate-100"}`;
-        text.textContent = line.text;
-        row.append(role, text);
-        area.append(row);
+
+      history.forEach((line, index) => {
+        const key = `${index}:${line.role}:${line.shark || 0}:${line.text}`;
+        if (renderedTranscriptKeys.has(key)) return;
+        renderedTranscriptKeys.add(key);
+        if (partialReplyNode && line.role === "assistant" && line.text === partialReply) {
+          partialReply = "";
+          partialReplyNode = null;
+          partialReplyTextNode = null;
+          partialReplyRenderedLength = 0;
+        } else {
+          $("wiretapReady")?.remove();
+          area.append(createTranscriptRow(line));
+          changed = true;
+        }
       });
+
       if (partialReply) {
-        const row = document.createElement("div");
-        row.className = "flex items-start gap-3 border-b border-slate-700/30 pb-4";
-        const role = document.createElement("span");
-        role.className = `telemetry mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] ${partialReplyShark === 2 ? "border-rose-300/20 bg-rose-300/[.06] text-rose-200" : "border-cyan-300/20 bg-cyan-300/[.05] text-cyan-200"}`;
-        role.textContent = partialReplyShark === 2 ? "Agent Rostova" : "Det. Vance";
-        const text = document.createElement("p");
-        text.className = "text-[15px] leading-relaxed text-slate-100";
-        text.textContent = partialReply;
-        row.append(role, text);
-        area.append(row);
+        if (!partialReply.startsWith(partialReplyTextNode?.data || "")) {
+          partialReplyNode?.remove();
+          partialReplyNode = null;
+          partialReplyTextNode = null;
+          partialReplyRenderedLength = 0;
+        }
+        if (!partialReplyNode) {
+          $("wiretapReady")?.remove();
+          partialReplyNode = createPartialReplyRow();
+          area.append(partialReplyNode);
+          partialReplyRenderedLength = 0;
+          changed = true;
+        }
+        const addition = partialReply.slice(partialReplyRenderedLength);
+        if (addition) {
+          partialReplyTextNode.appendData(addition);
+          partialReplyRenderedLength = partialReply.length;
+          changed = true;
+        }
+      } else if (partialReplyNode) {
+        partialReplyNode.remove();
+        partialReplyNode = null;
+        partialReplyTextNode = null;
+        partialReplyRenderedLength = 0;
+        changed = true;
       }
-      alerts.slice(-5).forEach((alert) => {
+
+      alerts.forEach((alert) => {
+        const key = String(alert.message);
+        if (renderedAlertKeys.has(key)) return;
+        renderedAlertKeys.add(key);
+        $("wiretapReady")?.remove();
         const row = document.createElement("div");
         row.className = "flex items-start gap-3 opacity-80";
         const role = document.createElement("span");
@@ -382,8 +446,31 @@
         text.textContent = alert.message;
         row.append(role, text);
         area.append(row);
+        changed = true;
       });
-      area.scrollTop = area.scrollHeight;
+      const selection = window.getSelection?.();
+      const selectingTranscript = selection && !selection.isCollapsed &&
+        (area.contains(selection.anchorNode) || area.contains(selection.focusNode));
+      if (changed && wasAtBottom && !selectingTranscript) area.scrollTop = area.scrollHeight;
+    }
+
+    function updateClock(seconds) {
+      const secs = Math.max(0, seconds);
+      $("clockValue").textContent = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
+    }
+
+    function resetRenderedRoom() {
+      renderedTranscriptKeys.clear();
+      renderedAlertKeys.clear();
+      renderedFlagKeys.red.clear();
+      renderedFlagKeys.green.clear();
+      partialReply = "";
+      partialReplyNode = null;
+      partialReplyTextNode = null;
+      partialReplyRenderedLength = 0;
+      $("transcript").replaceChildren();
+      $("redFlags").replaceChildren();
+      $("greenFlags").replaceChildren();
     }
 
     function renderVerdict(card) {
@@ -529,9 +616,7 @@
       $("dealBar").style.setProperty("--meter-color", meterColor);
       $("statusBadge").textContent = getSuspectStatus(meter);
       $("statusBadge").className = `telemetry rounded border px-2.5 py-1.5 text-xs font-medium ${meter >= 80 ? "border-emerald-300/25 bg-emerald-300/[.06] text-emerald-200" : meter <= 24 ? "border-rose-300/25 bg-rose-300/[.06] text-rose-200" : meter >= 50 ? "border-cyan-300/25 bg-cyan-300/[.06] text-cyan-200" : "border-amber-300/25 bg-amber-300/[.06] text-amber-200"}`;
-      const secs = Math.max(0, next.clock_seconds);
-      $("clockValue").textContent = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
-      $("clockValue").className = `telemetry text-[34px] font-bold leading-none tracking-tight tabular-nums sm:text-[40px] ${secs <= 10 ? "text-rose-300" : "text-white"}`;
+      updateClock(next.clock_seconds);
       const elena = next.active_shark === 2;
       $("sharkName").textContent = elena ? "Agent Rostova" : "Detective Vance";
       $("sharkRole").textContent = elena ? "FBI Counter-Intel · Federal Jurisdiction" : "Lead Investigator · Federal Crimes";
@@ -540,7 +625,6 @@
       $("sharkCard").className = `border-b border-slate-700/50 p-4 transition-all ${elena ? "shark-live bg-rose-400/[.04]" : "vance-live"}`;
       renderFlags("redFlags", next.red_flags, "red");
       renderFlags("greenFlags", next.green_flags, "green");
-      if (next.history.some((entry) => entry.role === "assistant" && entry.text === partialReply)) partialReply = "";
       renderTranscript(next.history, next.alerts || []);
       if (next.verdict_card) renderVerdict(next.verdict_card);
     }
@@ -619,7 +703,7 @@
           $("transcriptStatus").textContent = "Wiretap closed by federal server";
         }
         if (message.type === "assistant") {
-          partialReply = "";
+          const streamedReply = partialReply;
           const lastEntry = state?.history.at(-1);
           if (state && (lastEntry?.role !== "assistant" || lastEntry.text !== message.text)) {
             state.history.push({
@@ -628,6 +712,7 @@
               shark: message.shark || state.active_shark
             });
           }
+          if (streamedReply !== message.text) partialReply = "";
           $("transcriptStatus").textContent = "";
           renderTranscript(state?.history || []);
         }
@@ -706,12 +791,12 @@
         const response = await fetch("/api/room", { method: "POST" });
         if (!response.ok) throw new Error("Could not create a new room.");
         const data = await response.json();
+        resetRenderedRoom();
         pin = data.pin;
         roomId = data.room_id;
         founderId = data.founder_id;
         state = stateFromRoom(data);
         phoneCall.reset();
-        partialReply = "";
         partialReplyShark = 1;
         $("verdictModal").classList.add("hidden");
         replaceRoomUrl();
