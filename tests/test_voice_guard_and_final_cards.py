@@ -6,10 +6,9 @@ import brain.engine as engine
 import main
 from brain.engine import (
     EvalResult,
-    align_offer_valuation,
     evaluate_turn,
     format_spoken_currency,
-    guard_interrogator_reply,
+    guard_live_reply,
     guard_voice_reply,
     normalize_spoken_currency,
     spoken_reply_chunks,
@@ -39,9 +38,8 @@ def _evaluation(**overrides):
 class VoiceGuardTests(unittest.TestCase):
     def test_long_multi_question_reply_is_capped(self):
         reply = (
-            "Detective Vance, step aside, I am taking over this call. I can offer one million "
-            "dollars at one million valuation. Check the screen now. Will you sign "
-            "today? Do you accept these terms?"
+            "Marcus, cameras return soon. Take responsibility for insulting the crowd. Tell "
+            "viewers what happened. Will you own it? What else can you say?"
         )
 
         guarded = guard_voice_reply(reply)
@@ -64,19 +62,6 @@ class VoiceGuardTests(unittest.TestCase):
 
         self.assertEqual(guarded, "Your margins are unclear. What are they?")
 
-    def test_offer_amount_is_aligned_to_committed_valuation(self):
-        for reply in (
-            "I can offer one million dollars at the one million valuation. Will you sign?",
-            "I can do a million bucks. Will you sign?",
-            "The valuation is $1.5m. Will you sign?",
-        ):
-            with self.subTest(reply=reply):
-                aligned = align_offer_valuation(reply, 1_300_000)
-                self.assertIn("$1.3 million", aligned)
-                self.assertNotIn("one million", aligned.lower())
-                self.assertLessEqual(len(aligned.split()), 28)
-                self.assertLessEqual(aligned.count("?"), 1)
-
     def test_currency_is_spoken_cleanly_and_stays_with_its_unit_when_chunked(self):
         self.assertEqual(format_spoken_currency(1_250_000), "$1.25 million")
         self.assertEqual(format_spoken_currency(450_000), "$450K")
@@ -86,42 +71,50 @@ class VoiceGuardTests(unittest.TestCase):
         )
 
         chunks = spoken_reply_chunks(
-            "Detective Vance says exposure is $1.25 million today."
+            "The producer estimates it at $1.25 million today."
         )
         self.assertEqual(
             chunks,
-            ["Detective Vance says exposure is ", "$1.25 million today."],
+            ["The producer estimates it at ", "$1.25 million today."],
         )
         self.assertFalse(any(chunk.endswith("$1.25") for chunk in chunks))
 
-    def test_interrogator_speech_drops_financial_claims(self):
+    def test_host_speech_drops_financial_claims(self):
         self.assertEqual(
-            guard_interrogator_reply(
-                "The bounty is one million dollars. Will you accept?"
+            guard_live_reply(
+                "The production cost is one million dollars. What should we say?"
             ),
-            "Let's focus on the evidence.",
+            "Let's focus on what you can say when the cameras return.",
         )
 
 
-class AlibiPromptTests(unittest.TestCase):
-    def test_prompts_define_the_two_agents_and_forensic_scoring(self):
-        self.assertIn("Detective Vance", SHARK_1_SYSTEM)
-        self.assertIn("Lead Investigator", SHARK_1_SYSTEM)
+class BroadcastPromptTests(unittest.TestCase):
+    def test_prompts_define_the_two_voices_and_broadcast_readiness_scoring(self):
+        self.assertIn("Marcus Cole", SHARK_1_SYSTEM)
+        for scenario in (
+            "Morning News Hot-Mic",
+            "Keynote Demo Meltdown",
+            "Award Show Envelope Disaster",
+        ):
+            self.assertIn(scenario, SHARK_1_SYSTEM)
+        self.assertIn("8-14 words", SHARK_1_SYSTEM)
+        self.assertIn("hidden earpiece", SHARK_1_SYSTEM)
         self.assertIn("28 words", SHARK_1_SYSTEM)
-        self.assertIn("ONE short question", SHARK_1_SYSTEM)
-        self.assertIn("Never speak as the suspect", SHARK_1_SYSTEM)
-        self.assertIn("yeah the", SHARK_1_SYSTEM)
-        self.assertIn("Special Agent Rostova", SHARK_2_SYSTEM)
-        self.assertIn("FBI Counter-Intel", SHARK_2_SYSTEM)
-        self.assertIn("Never speak as the suspect", SHARK_2_SYSTEM)
+        self.assertIn("bad draft", SHARK_1_SYSTEM)
+        self.assertIn("Executive Producer Elena Vance", SHARK_2_SYSTEM)
+        self.assertIn("en-GB", SHARK_2_SYSTEM)
+        self.assertIn("lead sponsors are pulling out", SHARK_2_SYSTEM)
+        self.assertIn("That line saves the broadcast—lock it for air, yes or no?", SHARK_2_SYSTEM)
+        self.assertIn("1-2 word fragment", SHARK_1_SYSTEM)
         self.assertIn("You're breaking up—speak clearly.", SHARK_2_SYSTEM)
         for prompt in (SHARK_1_SYSTEM, SHARK_2_SYSTEM):
             self.assertNotIn("$", prompt)
             self.assertNotIn("bounty", prompt.lower())
-        self.assertIn("Forensic Contradiction", EVALUATOR_SYSTEM)
-        self.assertIn("Verified Evidence", EVALUATOR_SYSTEM)
+        self.assertIn("NINETY TO AIR", EVALUATOR_SYSTEM)
+        self.assertIn("Live Readiness", EVALUATOR_SYSTEM)
+        self.assertIn("approved line", EVALUATOR_SYSTEM)
+        self.assertIn("grounded risk", EVALUATOR_SYSTEM)
         self.assertNotIn("$", EVALUATOR_SYSTEM)
-        self.assertNotIn("bounty", EVALUATOR_SYSTEM.lower())
         self.assertIn("deal_meter", EVALUATOR_SYSTEM)
 
 
@@ -141,12 +134,12 @@ class FinalCardSummaryTests(unittest.TestCase):
         card = main._build_verdict(main.Room("1234", state), "pitch-funded")
 
         self.assertTrue(card["summary"].startswith("GlacierGrid reduces refrigeration"))
-        self.assertTrue(card["summary"].endswith("Federal immunity was granted."))
+        self.assertTrue(card["summary"].endswith("The broadcast was saved and cleared for air."))
 
     def test_evaluator_outcome_clause_is_removed_from_business_summary(self):
         summary = main._clean_startup_summary(
             "GlacierGrid reduces refrigeration energy costs for operators, and the "
-            "founder officially accepted Elena's offer."
+            "caller locked the final on-air statement."
         )
 
         self.assertEqual(
@@ -164,17 +157,17 @@ class FinalCardSummaryTests(unittest.TestCase):
         card = main._build_verdict(main.Room("2345", state), "pitch-rejected")
 
         self.assertTrue(card["summary"].startswith("GlacierGrid reduces"))
-        self.assertTrue(card["summary"].endswith("An arrest warrant was issued."))
+        self.assertTrue(card["summary"].endswith("The network pulled the broadcast."))
 
 
 class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
-    async def test_two_agent_collision_orders_vance_concession_voice_switch_and_rostova(self):
+    async def test_two_voice_collision_switches_to_elena_in_en_gb(self):
         room = main.Room("7499", main._new_state())
         room.state.update(deal_meter=70, valuation=1_000_000, clock_seconds=90)
         events = []
 
         async def fake_stream(*args, **kwargs):
-            yield "Detective Vance's normal streamed reply should be replaced."
+            yield "The talent's normal reply should be replaced."
 
         async def fake_evaluate(*args, **kwargs):
             return _evaluation(deal_meter_delta=10, valuation_delta=300_000)
@@ -204,7 +197,7 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
             events[0],
             (
                 "voice",
-                "Detective Vance's normal streamed reply should be replaced.",
+                "The talent's normal reply should be replaced.",
                 False,
             ),
         )
@@ -213,11 +206,12 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
             for index, event in enumerate(events)
             if event[0] == "relay" and event[1]["type"] == "config"
         )
+        self.assertEqual(events[config_index][1]["language"]["code"], "en-GB")
         self.assertEqual(events[config_index][1]["language"]["ttsProvider"], "ElevenLabs")
         hijack_index = next(
             index
             for index, event in enumerate(events)
-            if event == ("voice", main.ROSTOVA_TAKEOVER_LINE, True)
+            if event == ("voice", main.ELENA_TAKEOVER_LINE, True)
         )
         self.assertGreater(hijack_index, config_index)
         self.assertEqual(
@@ -226,7 +220,7 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             sum(
-                event[0] == "voice" and event[1] == main.VANCE_TAKEOVER_FRAGMENT
+                event[0] == "voice" and event[1] == main.TALENT_TAKEOVER_FRAGMENT
                 for event in events
             ),
             0,
@@ -235,7 +229,7 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(room.state["takeover_logged"])
         self.assertTrue(room.state["elena_offer_made"])
 
-    async def test_rostova_immunity_acceptance_skips_stream_and_closes_case(self):
+    async def test_elena_lock_acceptance_skips_stream_and_saves_broadcast(self):
         room = main.Room("7488", main._new_state())
         room.state.update(
             active_shark=2,
@@ -256,11 +250,11 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
         evaluate.assert_not_awaited()
         send_voice.assert_not_awaited()
         self.assertTrue(room.state["deal_closed"])
-        self.assertGreaterEqual(room.state["deal_meter"], 65)
+        self.assertEqual(room.state["deal_meter"], 100)
         finish.assert_awaited_once_with(
             room,
             "deal_closed",
-            closing_line_override=main.ROSTOVA_DEAL_CLOSING_LINE,
+            closing_line_override=main.BROADCAST_SAVED_LINE,
         )
 
     async def test_silence_jab_waits_six_seconds_and_is_capped_at_two(self):
@@ -339,7 +333,7 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(spoken, [])
             self.assertEqual(room.state["deal_closed"], funded)
 
-    async def test_financial_agent_reply_is_removed_without_changing_internal_valuation(self):
+    async def test_financial_voice_reply_is_removed_without_changing_stored_value(self):
         room = main.Room("3456", main._new_state())
         room.state.update(
             active_shark=2,
@@ -356,8 +350,8 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
 
         async def fake_stream(*args, **kwargs):
             self.assertEqual(kwargs["valuation"], 1_000_000)
-            yield "I can offer one million dollars at the one million valuation. "
-            yield "Will you sign?"
+            yield "The production cost is one million dollars. "
+            yield "What should we say?"
 
         async def fake_evaluate(*args, **kwargs):
             evaluator_started.set()
@@ -387,15 +381,18 @@ class ParallelValuationConsistencyTests(unittest.IsolatedAsyncioTestCase):
         ):
             await main._record_turn(
                 room,
-                "What is your offer?",
+                "What should we say?",
                 send_voice,
-                interrupted_utterance="What is your offer?",
+                interrupted_utterance="What should we say?",
             )
 
         self.assertTrue(first_reply_sent.is_set())
         self.assertTrue(evaluator_finished.is_set())
         spoken_reply = " ".join("".join(token for token, _ in spoken).split())
-        self.assertEqual(spoken_reply, "Let's focus on the evidence.")
+        self.assertEqual(
+            spoken_reply,
+            "Let's focus on what you can say when the cameras return.",
+        )
         self.assertNotIn("$", spoken_reply)
         self.assertNotIn("dollar", spoken_reply.lower())
         self.assertEqual(sum(last for _, last in spoken), 1)

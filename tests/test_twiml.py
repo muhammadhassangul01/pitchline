@@ -18,7 +18,7 @@ class TwiMLTests(unittest.TestCase):
                 {
                     "TWILIO_AUTH_TOKEN": "",
                     "TWILIO_INTERRUPT_SENSITIVITY": "high",
-                    "VICTOR_WELCOME_GREETING": "Detective Vance is on the wire.",
+                    "EARPIECE_WELCOME_GREETING": "NINETY TO AIR control room. Enter your four-digit Sync Code.",
                 },
             ),
         ):
@@ -32,7 +32,7 @@ class TwiMLTests(unittest.TestCase):
         self.assertEqual(relay.attrib["interruptSensitivity"], "high")
         self.assertEqual(
             relay.attrib["welcomeGreeting"],
-            "Detective Vance is on the wire.",
+            "NINETY TO AIR control room. Enter your four-digit Sync Code.",
         )
 
     def test_twiml_rejects_bad_signatures_and_accepts_a_valid_signature(self):

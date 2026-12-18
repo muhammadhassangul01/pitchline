@@ -46,7 +46,7 @@ function createHarness() {
   return { controller, elements, emitted, transcripts };
 }
 
-function startInterrogation(harness) {
+function startCall(harness) {
   const { controller, elements, emitted } = harness;
   controller.handleServerMessage({ type: "joined" });
   elements.phoneCallButton.click();
@@ -54,21 +54,21 @@ function startInterrogation(harness) {
   controller.handleServerMessage({ type: "call_started" });
 }
 
-test("text-only interrogation starts without enabling voice controls", () => {
+test("text-only call starts without enabling voice controls", () => {
   const harness = createHarness();
-  startInterrogation(harness);
+  startCall(harness);
 
   assert.equal(harness.elements.phoneCallButton.textContent, "End Call");
   assert.equal(harness.elements.phoneInput.disabled, false);
   assert.equal(harness.elements.chatSendButton.disabled, false);
   assert.equal(
     harness.elements.phoneCallStatus.textContent,
-    "Case chat active · enter your statement"
+    "Call connected · give your advice"
   );
 });
 test("typed statements are sent to the case and cleared from the input", () => {
   const harness = createHarness();
-  startInterrogation(harness);
+  startCall(harness);
 
   harness.elements.phoneInput.value = "I was at the Meridian station at midnight.";
   harness.elements.phoneForm.submit();
@@ -83,13 +83,13 @@ test("typed statements are sent to the case and cleared from the input", () => {
   assert.equal(harness.elements.phoneInput.value, "");
   assert.equal(
     harness.elements.phoneCallStatus.textContent,
-    "Statement sent · awaiting federal response"
+    "Advice sent · waiting for a response"
   );
 });
 
 test("case timer updates and server termination locks the chat", () => {
   const harness = createHarness();
-  startInterrogation(harness);
+  startCall(harness);
 
   harness.controller.handleServerMessage({
     type: "state",
@@ -99,9 +99,9 @@ test("case timer updates and server termination locks the chat", () => {
 
   harness.elements.phoneCallButton.click();
   assert.equal(harness.emitted.at(-1).type, "end_call");
-  assert.equal(harness.elements.phoneCallButton.textContent, "Case Closed");
+  assert.equal(harness.elements.phoneCallButton.textContent, "Call Ended");
   harness.controller.handleServerMessage({ type: "call_ended", reason: "founder_end" });
-  assert.equal(harness.elements.phoneCallStatus.textContent, "Case closed");
+  assert.equal(harness.elements.phoneCallStatus.textContent, "Call ended");
   assert.equal(harness.elements.phoneInput.disabled, true);
 });
 
@@ -115,7 +115,7 @@ test("dashboard is wired for text-only chat and does not load browser audio", ()
     "utf8"
   );
   assert.match(html, /id="temporaryChatPanel"/);
-  assert.match(html, /placeholder="Type statement\.\.\."/);
+  assert.match(html, /placeholder="Type your advice\.\.\."/);
   assert.match(html, />Start Call</);
   assert.doesNotMatch(html, /\$\("phoneCallButton"\)\.click\(\)/);
   assert.doesNotMatch(html, /src="\/static\/voice\.js"/);

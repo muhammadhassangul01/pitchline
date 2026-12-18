@@ -22,7 +22,7 @@
     function updateControls() {
       elements.call.disabled = !joined || starting || ended;
       elements.call.textContent = ended
-        ? "Case Closed"
+        ? "Call Ended"
         : active
           ? "End Call"
           : "Start Call";
@@ -36,32 +36,32 @@
       emit("turn", { text: cleanText });
       elements.input.value = "";
       if (onTranscript) onTranscript(cleanText);
-      setStatus("Statement sent · awaiting federal response");
+      setStatus("Advice sent · waiting for a response");
     }
 
-    function startInterrogation() {
+    function startCall() {
       if (!joined || starting || active || ended) return;
       starting = true;
-      setStatus("Opening secure case channel…");
+      setStatus("Connecting your call…");
       if (emit("start") === false) {
         starting = false;
-        setStatus("Case channel unavailable");
+        setStatus("Couldn't connect. Try again.");
       }
       updateControls();
     }
 
-    function endInterrogation() {
+    function endCall() {
       if (!active || ended) return;
       ended = true;
       active = false;
-      setStatus("Closing case…");
+      setStatus("Ending call…");
       updateControls();
       emit("end_call");
     }
 
     elements.call.addEventListener("click", () => {
-      if (active) endInterrogation();
-      else startInterrogation();
+      if (active) endCall();
+      else startCall();
     });
     elements.form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -74,8 +74,8 @@
         active = Boolean(message.active);
         setStatus(
           active
-            ? "Interrogation reconnected · timer continues"
-            : "Ready for suspect statement"
+            ? "Earpiece reconnected · commercial break continues"
+            : "Ready to advise the host"
         );
         updateControls();
       } else if (message.type === "call_started") {
@@ -83,7 +83,7 @@
         starting = false;
         active = true;
         ended = false;
-        setStatus("Case chat active · enter your statement");
+        setStatus("Call connected · give your advice");
         updateControls();
         elements.input.focus();
       } else if (message.type === "state") {
@@ -96,23 +96,23 @@
         if (state && state.status === "ended") {
           active = false;
           ended = true;
-          setStatus("Case disposition ready");
+          setStatus("Call ended");
           updateControls();
         }
       } else if (message.type === "call_ending") {
         starting = false;
         active = false;
         ended = true;
-        setStatus("Case closing…");
+        setStatus("Call ending…");
         updateControls();
       } else if (message.type === "call_ended") {
         active = false;
         ended = true;
-        setStatus("Case closed");
+        setStatus("Call ended");
         updateControls();
       } else if (message.type === "error") {
         starting = false;
-        setStatus(message.message || "Case channel error");
+        setStatus(message.message || "Call connection error");
         updateControls();
       }
     }
@@ -132,7 +132,7 @@
         ended = false;
         elements.input.value = "";
         elements.timer.textContent = "01:30";
-        setStatus("Connecting to case channel…");
+        setStatus("Connecting your call…");
         updateControls();
       }
     };

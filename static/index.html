@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090D16">
-  <title>ALIBI // FEDERAL WIRETAP TERMINAL</title>
+  <title>NINETY TO AIR // LIVE TV CONTROL ROOM</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -36,11 +36,11 @@
     #redFlags, #greenFlags { color:#e7edf7; font-size:14px; }
     #dealBar { background:linear-gradient(90deg,#39c8ed,var(--meter-color,#45ddff)); border-radius:999px; }
     #transcript { display:flex; flex-direction:column; }
-    #wiretapReady { flex:1 0 420px; }
+    #earpieceReady { flex:1 0 420px; }
     .briefing-card { min-height:132px; }
     .audio-level { filter: drop-shadow(0 0 6px currentColor); }
     @media (min-width: 1024px) {
-      #wiretapPanel { min-height:calc(100vh - 320px); }
+      #transcriptPanel { min-height:calc(100vh - 320px); }
     }
   </style>
 </head>
@@ -48,12 +48,12 @@
   <main class="mx-auto w-full px-3 pb-24 pt-3 sm:px-5 lg:px-7">
     <header class="mb-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-700/50 pb-4">
       <div class="flex min-w-48 items-center gap-4">
-        <a href="/" class="text-2xl font-bold tracking-[-.05em] text-white no-underline">ALIBI</a>
+        <a href="/" class="text-2xl font-bold tracking-[-.05em] text-white no-underline">NINETY TO AIR</a>
         <span class="flex items-center gap-2 rounded-full border border-rose-400/20 bg-rose-400/[.06] px-2.5 py-1 text-xs font-medium text-rose-300">
-          <span class="trace-live telemetry text-[10px] text-rose-400">●</span> Live Trace
+          <span class="trace-live telemetry text-[10px] text-rose-400">●</span> Commercial Break
         </span>
         <span id="connectionDot" class="h-1.5 w-1.5 rounded-full bg-amber-300"></span>
-        <span id="connectionLabel" class="text-xs text-slate-400">Connecting</span>
+        <span id="connectionLabel" class="text-xs text-slate-400">Earpiece Live</span>
       </div>
       <div class="flex flex-wrap items-center gap-3 sm:gap-5">
         <div class="telemetry text-[34px] font-bold leading-none tracking-tight tabular-nums text-white sm:text-[40px]" id="clockValue">01:30</div>
@@ -62,71 +62,71 @@
           <span id="pinDisplay" class="telemetry text-lg font-bold tracking-[.12em] text-cyan-300">----</span>
           <button id="copyPin" title="Copy 4-digit sync code" class="rounded border border-slate-600/70 px-2 py-1 text-xs font-medium text-slate-200 transition hover:border-cyan-300 hover:text-cyan-200">Copy</button>
         </div>
-        <button id="leaderboardToggle" class="rounded border border-slate-600/70 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300 hover:text-emerald-200">Cleared Suspects</button>
-        <button id="newRoom" class="rounded border border-cyan-300/50 bg-cyan-300/[.06] px-3 py-2 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-300/[.12]">New Case</button>
+        <button id="leaderboardToggle" class="rounded border border-slate-600/70 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300 hover:text-emerald-200">Saved Broadcasts</button>
+        <button id="newRoom" class="rounded border border-cyan-300/50 bg-cyan-300/[.06] px-3 py-2 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-300/[.12]">New Broadcast</button>
       </div>
     </header>
 
     <section class="mb-3 grid gap-3 md:grid-cols-3">
       <div class="panel briefing-card p-4 sm:p-5">
-        <p class="mb-2 text-sm font-semibold text-cyan-200">Your Cover Role</p>
-        <p id="briefingRole" class="font-medium">Loading suspect file…</p>
+        <p class="mb-2 text-sm font-semibold text-cyan-200">Your Role</p>
+        <p id="briefingRole" class="font-medium">Loading role…</p>
       </div>
       <div class="panel briefing-card p-4 sm:p-5">
-        <p class="mb-2 text-sm font-semibold text-rose-300">The Incident</p>
-        <p id="briefingCrime" class="font-medium">Loading case details…</p>
+        <p class="mb-2 text-sm font-semibold text-rose-300">The Crisis</p>
+        <p id="briefingCrime" class="font-medium">Loading crisis details…</p>
       </div>
       <div class="panel briefing-card p-4 sm:p-5">
-        <p class="mb-2 text-sm font-semibold text-rose-300">Evidence Against You</p>
-        <p id="briefingWhere" class="leading-relaxed">Loading evidence trail…</p>
+        <p class="mb-2 text-sm font-semibold text-rose-300">Live Risk</p>
+        <p id="briefingWhere" class="leading-relaxed">Loading live risk…</p>
       </div>
     </section>
 
-    <section id="wiretapLayout" class="grid min-h-[calc(100vh-320px)] grid-cols-1 gap-3 lg:grid-cols-[minmax(0,32fr)_minmax(0,68fr)]">
+    <section id="controlRoomLayout" class="grid min-h-[calc(100vh-320px)] grid-cols-1 gap-3 lg:grid-cols-[minmax(0,32fr)_minmax(0,68fr)]">
       <div class="panel flex flex-col">
         <article id="sharkCard" class="vance-live border-b border-slate-700/50 p-4 transition-all">
           <div class="flex items-center justify-between gap-4">
             <div>
-              <p class="text-sm font-medium text-slate-400">Active interrogator</p>
-              <div id="sharkName" class="mt-2 text-lg font-semibold text-cyan-200">Detective Vance</div>
-              <div id="sharkRole" class="mt-1 text-sm text-slate-300">Lead Investigator · Federal Crimes</div>
+              <p class="text-sm font-medium text-slate-400">In Your Earpiece</p>
+              <div id="sharkName" class="mt-2 text-lg font-semibold text-cyan-200">On-Air Talent</div>
+              <div id="sharkRole" class="mt-1 text-sm text-slate-300">Live in the talent's earpiece</div>
             </div>
-            <div id="wiretapWaveform" class="wire-wave audio-level" data-agent="1" role="img" aria-label="Wiretap audio activity"></div>
+            <div id="voiceWaveform" class="wire-wave audio-level" data-agent="1" role="img" aria-label="Earpiece audio activity"></div>
           </div>
         </article>
 
         <article class="border-b border-slate-700/50 p-4 sm:p-5">
           <div class="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p class="text-sm font-medium text-slate-400">Alibi clearance</p>
+              <p class="text-sm font-medium text-slate-400">Live Readiness</p>
               <div id="dealValue" class="telemetry mt-2 text-[42px] font-bold leading-none tracking-tight text-white">40%</div>
             </div>
-            <span id="statusBadge" class="telemetry rounded border border-amber-300/25 bg-amber-300/[.06] px-2.5 py-1.5 text-xs font-medium text-amber-200">Prime suspect</span>
+            <span id="statusBadge" class="telemetry rounded border border-amber-300/25 bg-amber-300/[.06] px-2.5 py-1.5 text-xs font-medium text-amber-200">Hot Mic Risk</span>
           </div>
-          <div class="mt-5 flex justify-between text-xs font-medium text-slate-400"><span>0% · Warrant</span><span>100% · Immunity</span></div>
+          <div class="mt-5 flex justify-between text-xs font-medium text-slate-400"><span>0% · Pulled Off Air</span><span>100% · Cleared For Air</span></div>
           <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-700/60"><div id="dealBar" class="h-full rounded-full transition-all duration-700" style="width:40%"></div></div>
         </article>
 
         <article class="min-h-0 flex-1 p-4 sm:p-5">
           <div class="mb-4 border-b border-slate-700/50 pb-3">
-            <h2 class="text-sm font-semibold text-white">Case signals</h2>
+            <h2 class="text-sm font-semibold text-white">Your Coaching</h2>
           </div>
           <div class="grid gap-4">
             <div>
-              <h3 class="mb-2 flex items-center gap-2 text-sm font-medium text-rose-200">Contradictions <span id="redCount" class="telemetry rounded-full bg-rose-300/10 px-2 py-0.5 text-[10px] text-rose-200">0</span></h3>
+              <h3 class="mb-2 flex items-center gap-2 text-sm font-medium text-rose-200">Bad Lines &amp; Risks <span id="redCount" class="telemetry rounded-full bg-rose-300/10 px-2 py-0.5 text-[10px] text-rose-200">0</span></h3>
               <ul id="redFlags" class="space-y-2 text-sm text-slate-200"></ul>
             </div>
             <div>
-              <h3 class="mb-2 flex items-center gap-2 text-sm font-medium text-emerald-200">Verified Evidence <span id="greenCount" class="telemetry rounded-full bg-emerald-300/10 px-2 py-0.5 text-[10px] text-emerald-200">0</span></h3>
+              <h3 class="mb-2 flex items-center gap-2 text-sm font-medium text-emerald-200">Approved Apology Lines <span id="greenCount" class="telemetry rounded-full bg-emerald-300/10 px-2 py-0.5 text-[10px] text-emerald-200">0</span></h3>
               <ul id="greenFlags" class="space-y-2 text-sm text-slate-200"></ul>
             </div>
           </div>
         </article>
       </div>
 
-      <article id="wiretapPanel" class="panel flex min-h-[560px] flex-col p-4 sm:px-6 sm:py-5">
+      <article id="transcriptPanel" class="panel flex min-h-[560px] flex-col p-4 sm:px-6 sm:py-5">
         <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-700/50 pb-3">
-          <div><h2 class="text-base font-semibold text-white">Live wiretap transcript</h2><p class="mt-1 text-sm text-slate-400">Encrypted channel · federal evidence capture</p></div>
+          <div><h2 class="text-base font-semibold text-white">Live Earpiece Transcript</h2><p class="mt-1 text-sm text-slate-400">Control room · direct to host's ear</p></div>
           <span class="telemetry rounded-full border border-cyan-300/20 bg-cyan-300/[.05] px-2.5 py-1 text-xs font-medium text-cyan-200">Live</span>
         </div>
         <div id="transcript" class="scrollbar flex min-h-[460px] flex-1 flex-col space-y-5 overflow-y-auto pr-2"></div>
@@ -134,12 +134,12 @@
       </article>
     </section>
 
-    <section id="temporaryChatPanel" aria-label="Temporary text-only federal case chat" class="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-700/60 bg-[#0b101a]/95 px-3 py-2 backdrop-blur-md sm:px-5 lg:px-7">
+    <section id="temporaryChatPanel" aria-label="Temporary text-only control-room chat" class="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-700/60 bg-[#0b101a]/95 px-3 py-2 backdrop-blur-md sm:px-5 lg:px-7">
       <form id="phoneForm" class="flex min-h-11 flex-wrap items-center gap-2 sm:flex-nowrap">
         <span class="telemetry text-lg font-bold text-cyan-200">&gt;</span>
-        <input id="phoneInput" autocomplete="off" maxlength="2000" placeholder="Type statement..." class="min-w-0 flex-1 border-0 border-b border-slate-600 bg-transparent px-2 py-2 text-[15px] text-white outline-none placeholder:text-slate-400 focus:border-cyan-300" disabled>
+        <input id="phoneInput" autocomplete="off" maxlength="2000" placeholder="Type your advice..." class="min-w-0 flex-1 border-0 border-b border-slate-600 bg-transparent px-2 py-2 text-[15px] text-white outline-none placeholder:text-slate-400 focus:border-cyan-300" disabled>
         <button id="chatSendButton" type="submit" class="rounded border border-slate-600 px-3 py-2 text-sm font-medium text-white hover:border-cyan-300 disabled:cursor-not-allowed disabled:opacity-40" disabled>Send</button>
-        <span id="phoneCallStatus" aria-live="polite" class="hidden text-xs text-slate-400 md:inline">Connecting to case channel…</span>
+        <span id="phoneCallStatus" aria-live="polite" class="hidden text-xs text-slate-400 md:inline">Connecting your call…</span>
         <span id="phoneCallTimer" class="hidden">01:30</span>
         <button id="phoneCallButton" type="button" class="rounded border border-cyan-300/50 bg-cyan-300/[.06] px-4 py-2 text-sm font-semibold text-cyan-200 hover:bg-cyan-300/[.12] disabled:cursor-not-allowed disabled:opacity-40" disabled>Start Call</button>
       </form>
@@ -149,51 +149,51 @@
   <div id="leaderboardBackdrop" class="fixed inset-0 z-40 hidden bg-black/70 backdrop-blur-sm"></div>
   <aside id="leaderboardDrawer" aria-hidden="true" class="panel fixed inset-y-0 right-0 z-40 flex w-full max-w-md translate-x-full flex-col border-l border-white/10 p-6 shadow-2xl transition-transform duration-300">
     <div class="mb-7 flex items-start justify-between gap-4">
-      <div><p class="text-xs font-medium text-cyan-200">ALIBI // Case archive</p><h2 class="mt-2 text-2xl font-bold tracking-tight">Cleared Suspects</h2><p class="mt-1 text-sm text-slate-400">Verified alibis ranked by clearance score.</p></div>
-      <button id="leaderboardClose" class="border border-white/10 px-3 py-2 text-sm text-white hover:border-white/30" aria-label="Close leaderboard">✕</button>
+        <div><p class="text-xs font-medium text-cyan-200">NINETY TO AIR // Broadcast archive</p><h2 class="mt-2 text-2xl font-bold tracking-tight">Saved Broadcasts</h2><p class="mt-1 text-sm text-slate-400">Broadcasts ranked by readiness.</p></div>
+        <button id="leaderboardClose" class="border border-white/10 px-3 py-2 text-sm text-white hover:border-white/30" aria-label="Close saved broadcasts">✕</button>
     </div>
-    <div class="mb-3 grid grid-cols-[2rem_1fr_auto] gap-3 border-b border-white/10 pb-2 text-xs font-medium text-slate-400"><span>#</span><span>Suspect</span><span>Clearance</span></div>
-    <ol id="leaderboardList" class="scrollbar flex-1 space-y-3 overflow-y-auto pr-1"><li class="text-xs text-[#718078]">Loading cleared cases…</li></ol>
-    <p class="mt-5 border-t border-white/10 pt-4 text-xs text-slate-400">Top 10 · cleared cases only</p>
+    <div class="mb-3 grid grid-cols-[2rem_1fr_auto] gap-3 border-b border-white/10 pb-2 text-xs font-medium text-slate-400"><span>#</span><span>Broadcast</span><span>Readiness</span></div>
+    <ol id="leaderboardList" class="scrollbar flex-1 space-y-3 overflow-y-auto pr-1"><li class="text-xs text-[#718078]">Loading saved broadcasts…</li></ol>
+    <p class="mt-5 border-t border-white/10 pt-4 text-xs text-slate-400">Top 10 · saved broadcasts</p>
   </aside>
 
   <div id="verdictModal" class="modal-backdrop fixed inset-0 z-50 hidden items-center justify-center p-4">
     <div class="panel relative w-full max-w-lg overflow-hidden border border-[#1e293b] p-7 sm:p-9">
       <div id="verdictGlow" class="pointer-events-none absolute -right-20 -top-20 h-56 w-56 bg-[#b7f36b]/10 blur-3xl"></div>
       <div class="relative">
-        <div class="mb-6 flex items-start justify-between"><div><p id="verdictKicker" class="text-sm font-medium text-emerald-200">Federal case disposition</p><h2 id="verdictTitle" class="telemetry mt-2 text-xl font-bold tracking-tight sm:text-2xl">CLEARED // IMMUNITY GRANTED</h2></div><span id="verdictIcon" class="text-3xl">✦</span></div>
+        <div class="mb-6 flex items-start justify-between"><div><p id="verdictKicker" class="text-sm font-medium text-emerald-200">Broadcast disposition</p><h2 id="verdictTitle" class="telemetry mt-2 text-xl font-bold tracking-tight sm:text-2xl">BROADCAST SAVED // BACK ON AIR</h2></div><span id="verdictIcon" class="text-3xl">✦</span></div>
         <div class="mb-5 border border-[#1e293b] p-5">
-          <div class="text-sm text-slate-400">Alibi clearance score</div>
+          <div class="text-sm text-slate-400">Live Readiness</div>
           <div id="verdictScore" class="telemetry mt-2 text-3xl font-bold text-white">40 / 100</div>
         </div>
         <p id="verdictSummary" class="mb-5 text-[15px] leading-relaxed text-slate-200"></p>
         <div id="verdictDetails" class="mb-7 space-y-2 text-sm text-slate-300"></div>
-        <div class="flex gap-3"><button id="shareVerdict" class="flex-1 rounded border border-emerald-300/50 px-4 py-3 text-sm font-semibold text-emerald-200 hover:bg-emerald-300/10">Copy case file</button><button id="closeVerdict" class="rounded border border-white/10 px-4 py-3 text-sm font-medium text-white hover:border-white/25">Close</button></div>
+        <div class="flex gap-3"><button id="shareVerdict" class="flex-1 rounded border border-emerald-300/50 px-4 py-3 text-sm font-semibold text-emerald-200 hover:bg-emerald-300/10">Copy broadcast</button><button id="closeVerdict" class="rounded border border-white/10 px-4 py-3 text-sm font-medium text-white hover:border-white/25">Close</button></div>
       </div>
     </div>
   </div>
   <div id="toast" class="pointer-events-none fixed bottom-16 left-1/2 z-[60] -translate-x-1/2 translate-y-3 border border-[#1e293b] bg-[#05070a] px-4 py-3 text-sm text-white opacity-0 shadow-xl transition-all"></div>
-  <template id="wiretapReadyTemplate">
-    <div id="wiretapReady" class="flex min-h-[420px] flex-1 items-center justify-center py-8">
+  <template id="earpieceReadyTemplate">
+    <div id="earpieceReady" class="flex min-h-[420px] flex-1 items-center justify-center py-8">
       <div class="w-full max-w-xl rounded-lg border border-slate-700/60 bg-[#0b111c] p-6 sm:p-8">
         <div class="mb-5 flex h-11 w-11 items-center justify-center rounded-full border border-cyan-300/20 bg-cyan-300/[.06] text-cyan-200" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5" stroke="currentColor" stroke-width="1.7"><path d="M3 12h3l2-6 4 12 2-6h7"/><circle cx="19" cy="12" r="1"/></svg>
         </div>
-        <h3 class="text-xl font-semibold text-white">Wiretap Ready</h3>
-        <p class="mt-2 text-sm leading-relaxed text-slate-400">Connect to the live interrogation using either option.</p>
+        <h3 class="text-xl font-semibold text-white">Earpiece Ready</h3>
+        <p class="mt-2 text-sm leading-relaxed text-slate-400">Dial the control room using either option.</p>
         <div class="mt-6 grid gap-3 sm:grid-cols-2">
           <div class="rounded-md border border-slate-700/60 p-4">
             <div class="telemetry text-xs font-bold text-cyan-200">01</div>
-            <h4 class="mt-2 text-sm font-semibold text-slate-100">Dial the wiretap</h4>
-            <p class="mt-1 text-sm leading-relaxed text-slate-400">Call the wiretap number and enter the 4-digit Sync Code on your keypad.</p>
+            <h4 class="mt-2 text-sm font-semibold text-slate-100">Dial the control room</h4>
+            <p class="mt-1 text-sm leading-relaxed text-slate-400">Call the control-room number and enter the 4-digit Sync Code on your keypad.</p>
           </div>
           <div class="rounded-md border border-slate-700/60 p-4">
             <div class="telemetry text-xs font-bold text-cyan-200">02</div>
             <h4 class="mt-2 text-sm font-semibold text-slate-100">Test in browser</h4>
-            <p class="mt-1 text-sm leading-relaxed text-slate-400">Click <span class="font-semibold text-cyan-200">Start Call</span> below to test the interrogation directly in your browser.</p>
+            <p class="mt-1 text-sm leading-relaxed text-slate-400">Click <span class="font-semibold text-cyan-200">Start Call</span> below to test the earpiece in your browser.</p>
           </div>
         </div>
-        <p class="mt-5 text-xs text-slate-500">The transcript will appear here as soon as the conversation begins.</p>
+        <p class="mt-5 text-xs text-slate-500">The earpiece feed will appear here as soon as the broadcast call begins.</p>
       </div>
     </div>
   </template>
@@ -202,10 +202,10 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const DEFAULT_BRIEFING = {
-      title: "Meridian Bank Vault Heist",
-      suspect_role: "Night-Shift Security Contractor",
-      what_happened: "The reserve vault was emptied at 12:04 AM.",
-      where_seen: "Your keycard opened the vault corridor at 11:58 PM, and a witness saw your car leave the alley."
+      title: "Morning News Hot-Mic",
+      suspect_role: "Senior Control-Room Producer (Live in Anchor's Earpiece)",
+      what_happened: "Anchor Marcus Cole insulted the host city's fans on a hot mic; commercial break ends in 90 seconds.",
+      where_seen: "Marcus refuses to apologize and is rehearsing a career-ending \"if anyone was offended\" excuse."
     };
     let pin = "";
     let roomId = "";
@@ -222,7 +222,7 @@
         partialReply = "";
         partialReplyShark = state?.active_shark === 2 ? 2 : 1;
         setWireActivity(false, partialReplyShark);
-        $("transcriptStatus").textContent = "Federal agents are reviewing the record…";
+        $("transcriptStatus").textContent = "Control room is reviewing the caller's line…";
         if (state) {
           state.history.push({ role: "user", text });
           renderTranscript(state.history);
@@ -230,7 +230,7 @@
       },
       emit: (type, payload = {}) => {
         if (simulatorSocket?.readyState !== WebSocket.OPEN) {
-          showToast("The browser case chat is disconnected.");
+          showToast("Your browser call is disconnected.");
           return false;
         }
         const messageType = type === "end_call" ? "end_call" : type;
@@ -255,11 +255,11 @@
 
     function setConnection(connected, message) {
       $("connectionDot").className = `h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-300" : "bg-amber-300"}`;
-      $("connectionLabel").textContent = message;
+      $("connectionLabel").textContent = connected ? "Earpiece Live" : message;
     }
 
-    function initializeWiretapWaveform() {
-      const waveform = $("wiretapWaveform");
+    function initializeVoiceWaveform() {
+      const waveform = $("voiceWaveform");
       for (let index = 0; index < 24; index += 1) {
         const bar = document.createElement("span");
         bar.className = "wave-bar";
@@ -270,7 +270,7 @@
     }
 
     function setWireActivity(speaking, agent = 1) {
-      const waveform = $("wiretapWaveform");
+      const waveform = $("voiceWaveform");
       if (!waveform) return;
       clearTimeout(waveformStopTimeout);
       waveformStopTimeout = undefined;
@@ -322,7 +322,7 @@
       if (!items.length) {
         const empty = document.createElement("li");
         empty.className = "text-sm text-slate-500";
-        empty.textContent = kind === "red" ? "No contradictions recorded yet." : "No verified evidence recorded yet.";
+        empty.textContent = kind === "red" ? "No risky lines found yet." : "No apology lines approved yet.";
         list.append(empty);
         return;
       }
@@ -343,7 +343,7 @@
       const area = $("transcript");
       area.replaceChildren();
       if (!history.length && !partialReply) {
-        area.append($("wiretapReadyTemplate").content.cloneNode(true));
+        area.append($("earpieceReadyTemplate").content.cloneNode(true));
       }
       history.slice(-30).forEach((line) => {
         const row = document.createElement("div");
@@ -352,7 +352,7 @@
         const founder = line.role === "user";
         const agent = line.shark === 2;
         role.className = `telemetry mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] ${founder ? "border-amber-300/20 bg-amber-300/[.05] text-amber-200" : agent ? "border-rose-300/20 bg-rose-300/[.06] text-rose-200" : "border-cyan-300/20 bg-cyan-300/[.05] text-cyan-200"}`;
-        role.textContent = founder ? "You" : (agent ? "Agent Rostova" : "Det. Vance");
+        role.textContent = founder ? "You" : (agent ? "Elena Vance" : "On-Air Talent");
         const text = document.createElement("p");
         text.className = `min-w-0 text-[15px] leading-relaxed ${founder ? "text-slate-200" : "text-slate-100"}`;
         text.textContent = line.text;
@@ -364,7 +364,7 @@
         row.className = "flex items-start gap-3 border-b border-slate-700/30 pb-4";
         const role = document.createElement("span");
         role.className = `telemetry mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] ${partialReplyShark === 2 ? "border-rose-300/20 bg-rose-300/[.06] text-rose-200" : "border-cyan-300/20 bg-cyan-300/[.05] text-cyan-200"}`;
-        role.textContent = partialReplyShark === 2 ? "Agent Rostova" : "Det. Vance";
+        role.textContent = partialReplyShark === 2 ? "Elena Vance" : "On-Air Talent";
         const text = document.createElement("p");
         text.className = "text-[15px] leading-relaxed text-slate-100";
         text.textContent = partialReply;
@@ -390,9 +390,9 @@
       if (!card) return;
       const funded = card.type === "term_sheet";
       $("verdictTitle").textContent = funded
-        ? "CLEARED // IMMUNITY GRANTED"
-        : "ARREST WARRANT ISSUED";
-      $("verdictKicker").textContent = funded ? "Federal disposition · cleared" : "Federal disposition · warrant issued";
+        ? "BROADCAST SAVED // BACK ON AIR"
+        : "FEED PULLED // DEAD AIR";
+      $("verdictKicker").textContent = funded ? "Broadcast cleared for air" : "Network pulled the feed";
       $("verdictKicker").className = `text-sm font-medium ${funded ? "text-emerald-200" : "text-rose-200"}`;
       $("verdictIcon").textContent = funded ? "✓" : "×";
       $("verdictGlow").className = `pointer-events-none absolute -right-20 -top-20 h-56 w-56 blur-3xl ${funded ? "bg-[#5af0b4]/10" : "bg-[#ff3f75]/10"}`;
@@ -421,7 +421,7 @@
       list.replaceChildren();
       const loading = document.createElement("li");
       loading.className = "text-xs text-[#718078]";
-      loading.textContent = "Loading cleared cases…";
+      loading.textContent = "Loading saved broadcasts…";
       list.append(loading);
       try {
         const response = await fetch("/api/leaderboard");
@@ -432,7 +432,7 @@
         if (!pitches.length) {
           const empty = document.createElement("li");
           empty.className = "border border-[#1e293b] p-4 text-sm text-white";
-          empty.textContent = "No suspects cleared yet. Verify an alibi to enter the case archive.";
+          empty.textContent = "No broadcasts saved yet. Clear a line to enter the archive.";
           list.append(empty);
           return;
         }
@@ -446,10 +446,10 @@
           detail.className = "min-w-0";
           const summary = document.createElement("p");
           summary.className = "truncate text-sm font-semibold text-slate-200";
-          summary.textContent = pitch.startup_summary || "Cleared suspect";
+          summary.textContent = pitch.startup_summary || "Saved broadcast";
           const score = document.createElement("p");
           score.className = "mt-1 text-xs text-slate-400";
-          score.textContent = `Clearance score ${pitch.deal_meter} / 100 · ${pitch.active_shark === 2 ? "Agent Rostova" : "Det. Vance"}`;
+          score.textContent = `Live Readiness ${pitch.deal_meter} / 100 · ${pitch.active_shark === 2 ? "Elena Vance" : "On-Air Host"}`;
           detail.append(summary, score);
           const clearance = document.createElement("span");
           clearance.className = "telemetry text-sm font-medium text-emerald-200";
@@ -457,7 +457,7 @@
           item.append(rank, detail, clearance);
           if (pitch.id) {
             item.classList.add("cursor-pointer", "transition", "hover:border-[#f5bf5b]/30");
-            item.title = "Open this cleared case";
+            item.title = "Open this saved broadcast";
             item.addEventListener("click", () => {
               location.href = `/verdict/${encodeURIComponent(pitch.id)}`;
             });
@@ -480,38 +480,38 @@
       const funded = pitch.verdict === "FUNDED";
       $("pinDisplay").textContent = pitch.pin || "SHARED";
       $("connectionDot").className = "h-2 w-2 bg-[#5af0b4]";
-      $("connectionLabel").textContent = "Archived case";
-      $("statusBadge").textContent = getSuspectStatus(pitch.deal_meter);
-      $("phoneCallStatus").textContent = "Archived case · wiretap unavailable";
+      $("connectionLabel").textContent = "Saved broadcast";
+      $("statusBadge").textContent = getBroadcastStatus(pitch.deal_meter);
+      $("phoneCallStatus").textContent = "Saved broadcast · earpiece unavailable";
       $("phoneCallButton").disabled = true;
-      $("phoneCallButton").textContent = "Archived Case";
+      $("phoneCallButton").textContent = "Saved Broadcast";
       $("phoneInput").disabled = true;
       state = {
         verdict_card: {
           type: funded ? "term_sheet" : "rejection",
-          title: funded ? "CLEARED // FEDERAL IMMUNITY GRANTED" : "ARREST WARRANT ISSUED",
+          title: funded ? "BROADCAST SAVED // BACK ON AIR" : "FEED PULLED // DEAD AIR",
           outcome: pitch.verdict,
           pitch_id: pitch.id,
           valuation: pitch.valuation,
           deal_meter: pitch.deal_meter,
           summary: pitch.startup_summary,
           terms: funded ? [
-            "Subject to diligence",
-            "One board seat, non-negotiable",
-            "Federal immunity granted"
+            "Sponsor-safe statement locked",
+            "Broadcast cleared for air",
+            "Live feed restored"
           ] : undefined,
           red_flags: pitch.red_flags || [],
-          roast: (pitch.red_flags || []).join(", ") || "No forensic contradictions were logged."
+          roast: (pitch.red_flags || []).join(", ") || "No risks were flagged."
         }
       };
       renderVerdict(state.verdict_card);
     }
 
-    function getSuspectStatus(meter) {
-      if (meter >= 80) return "Immunity eligible";
-      if (meter >= 50) return "Person of interest";
-      if (meter >= 25) return "Prime suspect";
-      return "Warrant imminent";
+    function getBroadcastStatus(meter) {
+      if (meter >= 80) return "Ready For Air";
+      if (meter >= 50) return "Stabilizing";
+      if (meter >= 25) return "Hot Mic Risk";
+      return "Pulling Plug";
     }
 
     function renderState(next) {
@@ -527,14 +527,14 @@
       const meterColor = meter >= 80 ? "#5af0b4" : meter <= 24 ? "#ff526d" : meter >= 50 ? "#45ddff" : "#f5bf5b";
       $("dealBar").style.width = `${meter}%`;
       $("dealBar").style.setProperty("--meter-color", meterColor);
-      $("statusBadge").textContent = getSuspectStatus(meter);
+      $("statusBadge").textContent = getBroadcastStatus(meter);
       $("statusBadge").className = `telemetry rounded border px-2.5 py-1.5 text-xs font-medium ${meter >= 80 ? "border-emerald-300/25 bg-emerald-300/[.06] text-emerald-200" : meter <= 24 ? "border-rose-300/25 bg-rose-300/[.06] text-rose-200" : meter >= 50 ? "border-cyan-300/25 bg-cyan-300/[.06] text-cyan-200" : "border-amber-300/25 bg-amber-300/[.06] text-amber-200"}`;
       const secs = Math.max(0, next.clock_seconds);
       $("clockValue").textContent = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
       $("clockValue").className = `telemetry text-[34px] font-bold leading-none tracking-tight tabular-nums sm:text-[40px] ${secs <= 10 ? "text-rose-300" : "text-white"}`;
       const elena = next.active_shark === 2;
-      $("sharkName").textContent = elena ? "Agent Rostova" : "Detective Vance";
-      $("sharkRole").textContent = elena ? "FBI Counter-Intel · Federal Jurisdiction" : "Lead Investigator · Federal Crimes";
+      $("sharkName").textContent = elena ? "Elena Vance" : "On-Air Talent";
+      $("sharkRole").textContent = elena ? "Executive Producer · In Your Earpiece" : "On-Air Host · Commercial Break";
       $("sharkName").className = `mt-2 text-lg font-semibold ${elena ? "text-rose-200" : "text-cyan-200"}`;
       setWireActivity(false, elena ? 2 : 1);
       $("sharkCard").className = `border-b border-slate-700/50 p-4 transition-all ${elena ? "shark-live bg-rose-400/[.04]" : "vance-live"}`;
@@ -609,14 +609,14 @@
           if (message.last && lastEntry?.role === "assistant" && lastEntry.text === partialReply) {
             partialReply = "";
           }
-          $("transcriptStatus").textContent = message.last ? "" : "Federal agent is responding…";
+          $("transcriptStatus").textContent = message.last ? "" : "Earpiece is responding…";
           $("phoneCallStatus").textContent = message.last
-            ? "Federal response received · enter your next statement"
-            : "Federal agent is responding…";
+            ? "Reply received · send your next advice"
+            : "Earpiece is responding…";
           renderTranscript(state?.history || []);
         }
         if (message.type === "call_ending" || message.type === "call_ended") {
-          $("transcriptStatus").textContent = "Wiretap closed by federal server";
+          $("transcriptStatus").textContent = "Earpiece closed";
         }
         if (message.type === "assistant") {
           partialReply = "";
@@ -638,7 +638,7 @@
         if (simulatorSocket !== simulator) return;
         phoneCall.handleServerMessage({
           type: "error",
-          message: "Case chat connection lost. Refresh to reconnect."
+          message: "Call connection lost. Refresh to reconnect."
         });
       };
     }
@@ -657,11 +657,11 @@
       } else if (params.has("pin")) {
         if (!requestedPin || !/^\d{4}$/.test(requestedPin)) throw new Error("The room PIN in this URL must be four digits.");
         const response = await fetch(`/api/room/by-pin/${encodeURIComponent(requestedPin)}`);
-        if (!response.ok) throw new Error("This federal case could not be found.");
+        if (!response.ok) throw new Error("This broadcast could not be found.");
         data = await response.json();
       } else {
         const response = await fetch("/api/room", { method: "POST" });
-        if (!response.ok) throw new Error("Could not open a new federal case.");
+        if (!response.ok) throw new Error("Could not open a new broadcast.");
         data = await response.json();
       }
       pin = data.pin;
@@ -689,12 +689,12 @@
     $("shareVerdict").addEventListener("click", async () => {
       const pitchId = state?.verdict_card?.pitch_id;
       if (!pitchId) {
-        showToast("This case file does not have a shareable case ID.");
+        showToast("This broadcast does not have a shareable ID.");
         return;
       }
       const shareUrl = new URL(`/verdict/${encodeURIComponent(pitchId)}`, location.origin).toString();
       await navigator.clipboard.writeText(shareUrl);
-      showToast("Shareable verdict link copied.");
+      showToast("Shareable broadcast link copied.");
     });
 
     $("newRoom").addEventListener("click", async () => {
@@ -704,7 +704,7 @@
       history.replaceState(null, "", "/");
       try {
         const response = await fetch("/api/room", { method: "POST" });
-        if (!response.ok) throw new Error("Could not create a new room.");
+        if (!response.ok) throw new Error("Could not create a new broadcast.");
         const data = await response.json();
         pin = data.pin;
         roomId = data.room_id;
@@ -724,11 +724,11 @@
 
     $("copyPin").addEventListener("click", async () => {
       await navigator.clipboard.writeText(pin);
-      showToast("Case PIN copied.");
+      showToast("Sync Code copied.");
     });
     $("closeVerdict").addEventListener("click", () => $("verdictModal").classList.add("hidden"));
 
-    initializeWiretapWaveform();
+    initializeVoiceWaveform();
     const verdictRoute = location.pathname.match(/^\/verdict\/([^/]+)\/?$/);
     const sharedVerdictId = verdictRoute
       ? decodeURIComponent(verdictRoute[1])

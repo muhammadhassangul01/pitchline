@@ -95,12 +95,12 @@ def _merge_memories(*memories: str | None) -> str | None:
     return " ".join(merged)[:1_000] or None
 
 
-def format_repeat_suspect_memory(memory: str | None) -> str | None:
+def format_returning_caller_memory(memory: str | None) -> str | None:
     if not memory:
         return None
     sanitized_memory = _sanitize_memory(memory[:900])
     return (
-        f"RETURNING SUSPECT: This phone number has prior ALIBI case history. "
+        f"RETURNING CALLER: This phone number has prior broadcast coaching history. "
         f"{sanitized_memory}"
     )
 
@@ -120,8 +120,8 @@ async def _twilio_memory(caller_id: str) -> str | None:
         client.retrieve_memory(
             profile_id=lookup.profiles[0],
             query=(
-                "Prior ALIBI case accounts, alibis, contradictions, clearances, "
-                "and federal case dispositions"
+                "Prior broadcast coaching, sponsor-safe statements, corrections, "
+                "and broadcast outcomes"
             ),
             observations_limit=10,
             summaries_limit=5,
@@ -165,9 +165,9 @@ def _supabase_memory(caller_id: str, client: Client) -> str | None:
         _sanitize_memory(row.get("caller_memory"))
         if row.get("caller_memory")
         else (
-            f"Previous case account: {row['startup_summary']} "
-            f"Case disposition: "
-            f"{'CLEARED' if row['verdict'] == 'FUNDED' else 'ARREST WARRANT ISSUED'}."
+            f"Previous broadcast direction: {row['startup_summary']} "
+            f"Broadcast outcome: "
+            f"{'BROADCAST SAVED' if row['verdict'] == 'FUNDED' else 'NETWORK PULLED'}."
         )
         for row in result.data or []
     ]

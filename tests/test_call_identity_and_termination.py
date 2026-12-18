@@ -28,7 +28,7 @@ def _evaluation(**overrides):
 
 class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_room_restores_missing_briefing_from_its_title(self):
-        expected = main.CRIME_BRIEFINGS[1]
+        expected = main.BROADCAST_BRIEFINGS[1]
         room = main.Room(
             "4822",
             {
@@ -175,8 +175,11 @@ class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
                         opening = socket.receive_json()
                         self.assertEqual(opening["type"], "assistant")
                         self.assertEqual(opening["shark"], 1)
-                        self.assertTrue(opening["text"].startswith("Detective Vance, Federal Crimes."))
-                        self.assertIn("where were you", opening["text"].lower())
+                        self.assertEqual(
+                            opening["text"],
+                            main._opening_greeting(room["state"]),
+                        )
+                        self.assertTrue(opening["text"].endswith(("?", "!")))
                         self.assertLessEqual(len(opening["text"].split()), 25)
                         socket.send_json({
                             "type": "turn",
@@ -242,8 +245,8 @@ class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
         try:
             self.assertEqual(default_room.state["clock_seconds"], 90)
             self.assertEqual(test_room.state["clock_seconds"], 17)
-            self.assertIn(default_room.state["scenario"], main.CRIME_SCENARIOS)
-            self.assertIn(test_room.state["scenario"], main.CRIME_SCENARIOS)
+            self.assertIn(default_room.state["scenario"], main.BROADCAST_SCENARIOS)
+            self.assertIn(test_room.state["scenario"], main.BROADCAST_SCENARIOS)
             for room in (default_room, test_room):
                 briefing = room.state["briefing"]
                 self.assertTrue(
@@ -262,14 +265,23 @@ class RoomIdentityTests(unittest.IsolatedAsyncioTestCase):
             main.rooms_by_id.pop(test_room.room_id, None)
 
     async def test_each_new_room_gets_a_random_case_scenario(self):
-        for briefing in main.CRIME_BRIEFINGS:
+        self.assertEqual(
+            [briefing["title"] for briefing in main.BROADCAST_BRIEFINGS],
+            [
+                "Morning News Hot-Mic",
+                "Keynote Demo Meltdown",
+                "Award Show Envelope Disaster",
+            ],
+        )
+        for briefing in main.BROADCAST_BRIEFINGS:
             greeting = main._opening_greeting({"briefing": briefing})
-            self.assertTrue(greeting.startswith("Detective Vance, Federal Crimes."))
+            self.assertEqual(greeting, briefing["opening_greeting"])
+            self.assertTrue(greeting.startswith("We're on commercial"))
             self.assertLessEqual(len(greeting.split()), 25)
             self.assertTrue(briefing["what_happened"].endswith("."))
             self.assertTrue(briefing["where_seen"].endswith("."))
 
-        first_scenario, second_scenario = main.CRIME_SCENARIOS[:2]
+        first_scenario, second_scenario = main.BROADCAST_SCENARIOS[:2]
         with patch.object(
             main.secrets,
             "choice",
@@ -367,7 +379,7 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
             return None
 
         with (
-            patch.dict("os.environ", {"ROSTOVA_VOICE_ID": "custom-rostova-voice"}),
+            patch.dict("os.environ", {"ELENA_VOICE_ID": "custom-elena-voice"}),
             patch.object(main, "stream_shark_reply", fake_stream),
             patch.object(main, "evaluate_turn", fake_evaluate),
             patch.object(main, "_start_clock", new=lambda _room: None),
@@ -382,13 +394,79 @@ class ServerTerminationTests(unittest.IsolatedAsyncioTestCase):
             {
                 "type": "config",
                 "language": {
-                    "code": "en-US",
+                    "code": "en-GB",
                     "ttsProvider": "ElevenLabs",
-                    "voice": "custom-rostova-voice",
+                    "voice": "custom-elena-voice",
                 },
             },
             relay_messages,
         )
+
+    async def test_clock_fallback_hijacks_to_elena_at_35_seconds_below_threshold(self):
+        room = main.Room("4022", main._new_state())
+        room.state.update(
+            active_shark=1,
+            deal_meter=60,
+            clock_seconds=36,
+            call_started=True,
+            status="live",
+        )
+        relay_messages = []
+        simulator_messages = []
+        sleep_calls = 0
+        room.clock_task = asyncio.current_task()
+
+        async def tick(_seconds):
+            nonlocal sleep_calls
+            sleep_calls += 1
+            if sleep_calls == 2:
+                room.state["ended"] = True
+
+        async def capture_relays(_room, message):
+            relay_messages.append(copy.deepcopy(message))
+
+        async def capture_simulators(_room, message):
+            simulator_messages.append(copy.deepcopy(message))
+
+        async def noop(*_args, **_kwargs):
+            return None
+
+        with (
+            patch.object(main, "_broadcast_state", noop),
+            patch.object(main, "_send_relays", capture_relays),
+            patch.object(main, "_send_simulators", capture_simulators),
+        ):
+            await main._clock_loop(room, sleep=tick)
+
+        self.assertEqual(room.state["deal_meter"], 60)
+        self.assertEqual(room.state["clock_seconds"], 35)
+        self.assertEqual(room.state["active_shark"], 2)
+        self.assertTrue(room.state["takeover_logged"])
+        self.assertTrue(room.state["elena_offer_made"])
+        self.assertEqual(
+            relay_messages,
+            [
+                {
+                    "type": "text",
+                    "token": main.TALENT_TAKEOVER_FRAGMENT,
+                    "last": True,
+                },
+                main._elena_relay_config(),
+                {
+                    "type": "text",
+                    "token": main.ELENA_TAKEOVER_LINE,
+                    "last": True,
+                },
+            ],
+        )
+        self.assertTrue(
+            any(
+                item.get("shark") == 2
+                and item.get("token") == main.ELENA_TAKEOVER_LINE
+                for item in simulator_messages
+            )
+        )
+        self.assertFalse(main._claim_takeover(room.state))
 
     def test_twilio_direct_dialin_creates_room_and_pin_digit_rebinds_relay(self):
         with TestClient(main.app) as client:

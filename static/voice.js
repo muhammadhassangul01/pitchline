@@ -13,13 +13,20 @@
 
         this.cancel();
         const utterance = new host.SpeechSynthesisUtterance(text.trim());
-        const voices = (host.speechSynthesis.getVoices?.() || [])
-          .filter((voice) => voice.lang.toLowerCase().startsWith("en"));
+        const language = shark === 2 ? "en-GB" : "en-US";
+        const availableVoices = host.speechSynthesis.getVoices?.() || [];
+        const voices = availableVoices.filter((voice) =>
+          voice.lang.toLowerCase().startsWith(language.toLowerCase())
+        );
+        const englishVoices = availableVoices.filter((voice) =>
+          voice.lang.toLowerCase().startsWith("en")
+        );
         const voicePattern = shark === 2
           ? /female|samantha|victoria|karen|zira|ava|allison/i
           : /male|david|daniel|alex|mark|guy|fred/i;
         const preferred = voices.find((voice) => voicePattern.test(voice.name));
-        utterance.voice = preferred || voices[shark === 2 ? 1 : 0] || null;
+        utterance.lang = language;
+        utterance.voice = preferred || voices[0] || englishVoices[shark === 2 ? 1 : 0] || englishVoices[0] || null;
         utterance.pitch = shark === 2 ? 1.18 : 0.78;
         utterance.rate = shark === 2 ? 1.02 : 0.94;
         utterance.onend = () => {

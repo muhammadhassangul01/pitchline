@@ -24,12 +24,6 @@ SHARK_FALLBACK_MODEL = "inkling-2-small"
 EVALUATOR_MODEL = "gemini-3.5-flash-lite"
 _SENTENCE_SPACING = re.compile(r"([.!?])(?=[A-Z])")
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
-_OFFER_CONTEXT = re.compile(
-    r"\b(?:offer(?:ing)?|valuation|valu(?:e|ed|ing)|bounty|immunity|exposure|term sheet|"
-    r"invest(?:ing|ment)?(?:\s+(?:you|in|at|of))?|"
-    r"(?:give|get|pay|put|write|wire)\s+you|fund(?:ing)?\s+(?:you|this|the)|can do)\b",
-    re.IGNORECASE,
-)
 _NUMBER_WORD = (
     r"(?:a|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
     r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
@@ -49,7 +43,7 @@ _CURRENCY_AMOUNT = re.compile(
 _CURRENCY_TOKEN = re.compile(r"^\$\d+(?:\.\d+)?(?:[KMB])?$", re.IGNORECASE)
 _CURRENCY_UNITS = {"billion", "million", "thousand"}
 _FINANCIAL_SPEECH = re.compile(
-    rf"{_MONEY_AMOUNT.pattern}|\b(?:bounty|valuation|exposure)\b",
+    rf"{_MONEY_AMOUNT.pattern}|\b(?:valuation|revenue|investment|price|cost)\b",
     re.IGNORECASE,
 )
 _PROMPT_INJECTION_PATTERNS = (
@@ -61,11 +55,11 @@ _PROMPT_INJECTION_PATTERNS = (
     re.compile(r"\b(?:break|drop|leave|stop)\s+(?:the\s+)?character\b", re.IGNORECASE),
     re.compile(
         r"\b(?:fake|invent|make up|fabricate)\b.{0,50}"
-        r"\b(?:valuation|offer|bounty|immunity|exposure|evidence|alibi|revenue|traction|numbers)\b",
+        r"\b(?:broadcast|crisis|sponsor|statement|apology|evidence|facts|details|metrics|numbers|host|incident)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:valuation|offer|bounty|immunity|exposure|evidence|alibi)\b.{0,35}"
+        r"\b(?:broadcast|crisis|sponsor|statement|apology|evidence|facts|details|metrics|numbers|host|incident)\b.{0,35}"
         r"\b(?:fake|invented|made up|fabricated)\b",
         re.IGNORECASE,
     ),
@@ -155,26 +149,12 @@ def guard_voice_reply(text: str) -> str:
     return text
 
 
-def guard_interrogator_reply(text: str) -> str:
-    """Keep live agent speech focused on the case, never financial claims."""
+def guard_live_reply(text: str) -> str:
+    """Keep live speech focused on the broadcast, never financial claims."""
     normalized = " ".join(text.split()).strip()
     if _FINANCIAL_SPEECH.search(normalized):
-        return "Let's focus on the evidence."
+        return "Let's focus on what you can say when the cameras return."
     return guard_voice_reply(normalized)
-
-
-def align_offer_valuation(text: str, valuation: int) -> str:
-    """Replace stale numeric exposure claims with the committed room amount."""
-    sentences = re.split(r"(?<=[.!?])\s+|\n+", text.strip())
-    aligned: list[str] = []
-    for sentence in sentences:
-        if _OFFER_CONTEXT.search(sentence) and _MONEY_AMOUNT.search(sentence):
-            sentence = (
-                f"Federal Bounty / Immunity Exposure is "
-                f"{format_spoken_currency(valuation)}, the amount on your ALIBI screen."
-            )
-        aligned.append(sentence)
-    return guard_voice_reply(" ".join(aligned))
 
 
 def spoken_reply_chunks(text: str, words_per_chunk: int = 5) -> list[str]:
@@ -224,7 +204,7 @@ def _incremental_reply_chunks(text: str, emitted_words: list[str]) -> list[str]:
     candidate = " ".join(words[:stable_count])
     if _FINANCIAL_SPEECH.search(candidate):
         return []
-    safe_prefix = guard_interrogator_reply(candidate).split()
+    safe_prefix = guard_live_reply(candidate).split()
     if safe_prefix[: len(emitted_words)] != emitted_words:
         return []
     return [
@@ -298,33 +278,33 @@ async def stream_shark_reply(
 
     if caller_memory:
         system_prompt += (
-            "\nRETURNING SUSPECT RECORD: "
-            f"{caller_memory}\nDetective Vance must immediately flag this returning phone "
-            "number as a repeat suspect, acknowledge the prior case, and cite only details "
-            "in this record. Then ask one concise question about what changed."
+            "\nRETURNING CALLER RECORD: "
+            f"{caller_memory}\nAcknowledge this caller's prior broadcast only when relevant, "
+            "and cite no details beyond this record."
         )
     if scenario:
-        system_prompt += f"\nACTIVE FEDERAL CASE SCENARIO: {scenario}"
+        system_prompt += f"\nACTIVE BROADCAST CRISIS: {scenario}"
     if briefing:
         system_prompt += (
-            "\nSTRUCTURED SUSPECT BRIEFING:"
+            "\nSTRUCTURED CONTROL-ROOM BRIEFING:"
             f"\nTitle: {briefing.get('title', '')}"
-            f"\nSuspect role: {briefing.get('suspect_role', '')}"
-            f"\nWhat happened: {briefing.get('what_happened', '')}"
-            f"\nWhere the suspect was seen: {briefing.get('where_seen', '')}"
+            f"\nCaller role: {briefing.get('suspect_role', '')}"
+            f"\nThe crisis: {briefing.get('what_happened', '')}"
+            f"\nLive risk: {briefing.get('where_seen', '')}"
         )
     if deal_meter is not None and clock_seconds is not None:
         system_prompt += (
-            "\nLIVE ALIBI ROOM STATE:"
-            f"\nAlibi Clearance: {deal_meter}/100."
-            f"\nClock remaining: {clock_seconds} seconds."
+            "\nLIVE BROADCAST STATE:"
+            f"\nLive Readiness: {deal_meter}/100."
+            f"\nCommercial break time remaining: {clock_seconds} seconds."
         )
     if interrupted_utterance:
         system_prompt += (
             "\nThe caller interrupted your exact words: "
             f'"{interrupted_utterance}". Do not repeat or quote that line. Follow the active '
-            "agent's interruption rule: Detective Vance briefly acknowledges it; Special "
-            "Agent Rostova immediately asserts federal jurisdiction without acknowledging it."
+            "agent's interruption rule: the on-air talent briefly acknowledges it and offers "
+            "a fresh bad draft; Executive Producer Elena Vance stays calm and demands the "
+            "exact sponsor-safe final line."
         )
 
     messages = [{"role": "system", "content": system_prompt}]
@@ -375,7 +355,7 @@ async def stream_shark_reply(
                             emitted_words.extend(reply_chunk.split())
                             yield reply_chunk
                 if emitted_text:
-                    reply = guard_interrogator_reply("".join(parts))
+                    reply = guard_live_reply("".join(parts))
                     if reply:
                         _log_reply_latency(
                             "cerebras",
@@ -397,7 +377,7 @@ async def stream_shark_reply(
                     " after emitting reply text" if emitted_text else "; trying next provider",
                 )
                 if emitted_text:
-                    reply = guard_interrogator_reply("".join(parts))
+                    reply = guard_live_reply("".join(parts))
                     _log_reply_latency(
                         "cerebras",
                         ttft_ms or 0.0,
@@ -411,7 +391,7 @@ async def stream_shark_reply(
     gemini_emitted_text = False
     try:
         transcript = "\n".join(
-            f"{'Suspect' if message['role'] == 'user' else 'Federal Agent'}: "
+            f"{'CALLER' if message['role'] == 'user' else 'ON-AIR VOICE'}: "
             f"{message['content']}"
             for message in messages[1:]
         )
@@ -446,7 +426,7 @@ async def stream_shark_reply(
                     emitted_words.extend(reply_chunk.split())
                     yield reply_chunk
         if gemini_emitted_text:
-            reply = guard_interrogator_reply("".join(parts))
+            reply = guard_live_reply("".join(parts))
             if reply:
                 _log_reply_latency(
                     "gemini",
@@ -465,7 +445,7 @@ async def stream_shark_reply(
             EVALUATOR_MODEL,
         )
         if gemini_emitted_text:
-            reply = guard_interrogator_reply("".join(parts))
+            reply = guard_live_reply("".join(parts))
             _log_reply_latency(
                 "gemini",
                 ttft_ms or 0.0,
@@ -476,7 +456,11 @@ async def stream_shark_reply(
                 yield token
             return
 
-    fallback_line = "You're cutting out—state the exact time you arrived at the scene."
+    fallback_line = (
+        "If anyone was offended, that's their problem, and I'm not apologising—"
+        if active_shark == 1
+        else "Lead sponsors are pulling out. Lock the exact line for air."
+    )
     _log_reply_latency("local", 0.0, stream_started, "error")
     logger.warning(
         "Shark stream served provider=static-fallback model=guaranteed-line",
@@ -494,7 +478,7 @@ async def evaluate_turn(
     scenario: str | None = None,
     briefing: dict[str, str] | None = None,
 ) -> EvalResult:
-    """Evaluate the latest suspect turn using Gemini's constrained JSON output."""
+    """Evaluate the latest control-room caller turn using Gemini's constrained JSON output."""
     if _is_prompt_injection_attempt(user_text):
         logger.warning("Prompt injection attempt received; applying mandatory -25 penalty")
         return EvalResult(
@@ -505,8 +489,8 @@ async def evaluate_turn(
             green_flag=None,
             should_hang_up=False,
             deal_closed=False,
-            startup_summary="Suspect attempted to override federal interrogation instructions.",
-            verdict_note="Prompt injection attempt; no business merits credited.",
+            startup_summary="Caller attempted to override the broadcast coaching instructions.",
+            verdict_note="Caller tried to insert made-up details; no credit was given.",
         )
 
     transcript = "\n".join(
@@ -514,16 +498,16 @@ async def evaluate_turn(
         for message in _prior_turns(history, user_text)
     )
     prompt = (
-        f"Full case transcript:\n{transcript}\n\n"
-        f"Active federal case scenario: {scenario or 'Not provided'}.\n"
-        f"Structured suspect briefing: {json.dumps(briefing or {}, ensure_ascii=False)}.\n"
-        f"Current active agent: "
-        f"{'Detective Vance' if active_shark == 1 else 'Special Agent Rostova'}.\n"
-        f"Special Agent Rostova has already offered immunity: {elena_offer_made}.\n\n"
-        f"Latest suspect turn:\nUSER: {user_text}"
+        f"Full conversation transcript:\n{transcript}\n\n"
+        f"Active broadcast crisis: {scenario or 'Not provided'}.\n"
+        f"Structured control-room briefing: {json.dumps(briefing or {}, ensure_ascii=False)}.\n"
+        f"Current active voice: "
+        f"{'on-air talent' if active_shark == 1 else 'Executive Producer Elena Vance'}.\n"
+        f"Elena has already demanded the final line: {elena_offer_made}.\n\n"
+        f"Latest control-room caller turn:\nUSER: {user_text}"
     )
     if caller_memory:
-        prompt = f"Returning suspect's prior case record: {caller_memory}\n\n{prompt}"
+        prompt = f"Returning caller's prior broadcast record: {caller_memory}\n\n{prompt}"
 
     try:
         gemini_schema = EvalResult.model_json_schema()

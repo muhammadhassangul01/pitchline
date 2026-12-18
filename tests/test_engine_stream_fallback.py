@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import brain.engine as engine
+from brain.scenarios import BROADCAST_BRIEFINGS, BROADCAST_SCENARIOS
 
 
 def _cerebras_client(responses):
@@ -118,7 +119,7 @@ class StreamSharkReplyTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             reply,
-            "You're cutting out—state the exact time you arrived at the scene.",
+            "If anyone was offended, that's their problem, and I'm not apologising—",
         )
         self.assertEqual(len(output.getvalue().splitlines()), 1)
         self.assertRegex(
@@ -159,8 +160,8 @@ class StreamSharkReplyTests(unittest.IsolatedAsyncioTestCase):
                         SimpleNamespace(
                             delta=SimpleNamespace(
                                 content=(
-                                    "A station witness confirmed the suspect arrived "
-                                    "at 11:58 PM, matching the entry log and timestamp."
+                                    "A control-room note confirmed the host insulted the crowd. "
+                                    "He needs to apologize honestly before cameras return."
                                 )
                             )
                         )
@@ -183,7 +184,7 @@ class StreamSharkReplyTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def collect():
-            async for token in engine.stream_shark_reply([], "Here is my complete alibi."):
+            async for token in engine.stream_shark_reply([], "The crowd was upset."):
                 output.append(token)
                 first_reply_chunk.set()
 
@@ -197,9 +198,9 @@ class StreamSharkReplyTests(unittest.IsolatedAsyncioTestCase):
                 finish_provider.set()
                 await task
 
-        self.assertTrue("".join(output).startswith("A station witness confirmed"))
+        self.assertTrue("".join(output).startswith("A control-room note confirmed"))
 
-    async def test_case_scenario_and_returning_suspect_are_injected_into_voice_prompt(self):
+    async def test_broadcast_scenario_and_returning_caller_are_injected_into_voice_prompt(self):
         requests = []
 
         async def create(**kwargs):
@@ -220,9 +221,9 @@ class StreamSharkReplyTests(unittest.IsolatedAsyncioTestCase):
             chat=SimpleNamespace(completions=SimpleNamespace(create=create))
         )
         history = [
-            {"role": "user", "text": "I was home all night."},
-            {"role": "assistant", "text": "Who can verify that?"},
-            {"role": "user", "text": "My neighbor saw me."},
+            {"role": "user", "text": "I was only joking about the crowd."},
+            {"role": "assistant", "text": "What will you say when cameras return?"},
+            {"role": "user", "text": "I'll apologize directly."},
         ]
         with patch.object(engine, "_shark_client", return_value=client):
             reply = "".join(
@@ -230,32 +231,30 @@ class StreamSharkReplyTests(unittest.IsolatedAsyncioTestCase):
                     token
                     async for token in engine.stream_shark_reply(
                         history,
-                        "My neighbor saw me.",
-                        caller_memory="RETURNING SUSPECT: prior timeline conflict.",
-                        scenario="Meridian Bank Vault Heist: the reserve cage was emptied.",
+                        "I'll apologize directly.",
+                        caller_memory="RETURNING CALLER: prior broadcast advice.",
+                        scenario=BROADCAST_SCENARIOS[0],
                         valuation=500_000,
                         deal_meter=40,
                         clock_seconds=60,
-                        briefing={
-                            "title": "Meridian Bank Vault Heist",
-                            "suspect_role": "Night-Shift Security Contractor",
-                            "what_happened": "The reserve vault was emptied at 12:04 AM.",
-                            "where_seen": "Your keycard opened the vault corridor at 11:58 PM.",
-                        },
+                        briefing=BROADCAST_BRIEFINGS[0],
                     )
                 ]
             )
 
         self.assertEqual(reply, "Where were you at nine?")
         messages = requests[0]["messages"]
-        self.assertIn("Detective Vance", messages[0]["content"])
-        self.assertIn("Meridian Bank Vault Heist", messages[0]["content"])
-        self.assertIn("Night-Shift Security Contractor", messages[0]["content"])
-        self.assertIn("Your keycard opened the vault corridor", messages[0]["content"])
-        self.assertIn("RETURNING SUSPECT", messages[0]["content"])
+        self.assertIn("on-air talent", messages[0]["content"])
+        self.assertIn("Morning News Hot-Mic", messages[0]["content"])
+        self.assertIn("Senior Control-Room Producer", messages[0]["content"])
+        self.assertIn("Marcus refuses to apologize", messages[0]["content"])
+        self.assertIn("RETURNING CALLER RECORD", messages[0]["content"])
         self.assertNotIn("Bounty", messages[0]["content"])
         self.assertNotIn("$", messages[0]["content"])
-        self.assertEqual(sum(message["content"] == "My neighbor saw me." for message in messages), 1)
+        self.assertEqual(
+            sum(message["content"] == "I'll apologize directly." for message in messages),
+            1,
+        )
 
     async def test_one_or_two_word_fragment_gets_a_deterministic_clarification(self):
         with patch.object(
@@ -275,18 +274,18 @@ class StreamSharkReplyTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(reply, "You're breaking up—speak clearly.")
 
-    async def test_evaluator_receives_the_full_case_history_and_scenario(self):
+    async def test_evaluator_receives_the_full_conversation_and_scenario(self):
         requests = []
         parsed = {
             "deal_meter_delta": 2,
             "valuation_delta": 0,
             "clock_delta_seconds": 0,
             "red_flag": None,
-            "green_flag": "Witness confirmed timeline",
+            "green_flag": "Direct apology approved",
             "should_hang_up": False,
             "deal_closed": False,
-            "startup_summary": "The suspect places himself near the Meridian vault.",
-            "verdict_note": "A witness corroborated the suspect's arrival time.",
+            "startup_summary": "The caller advised the host to own the insult.",
+            "verdict_note": "The caller recommended a direct apology.",
         }
 
         async def generate_content(**kwargs):
@@ -306,26 +305,21 @@ class StreamSharkReplyTests(unittest.IsolatedAsyncioTestCase):
             result = await engine.evaluate_turn(
                 history,
                 "Case detail 11.",
-                scenario="Meridian Bank Vault Heist: the reserve cage was emptied.",
-                briefing={
-                    "title": "Meridian Bank Vault Heist",
-                    "suspect_role": "Night-Shift Security Contractor",
-                    "what_happened": "The reserve vault was emptied at 12:04 AM.",
-                    "where_seen": "Your keycard opened the vault corridor at 11:58 PM.",
-                },
+                scenario=BROADCAST_SCENARIOS[0],
+                briefing=BROADCAST_BRIEFINGS[0],
             )
 
-        self.assertEqual(result.green_flag, "Witness confirmed timeline")
+        self.assertEqual(result.green_flag, "Direct apology approved")
         prompt = requests[0]["contents"]
         self.assertIn("Case detail 0.", prompt)
-        self.assertIn("Active federal case scenario: Meridian Bank Vault Heist", prompt)
-        self.assertIn("Night-Shift Security Contractor", prompt)
-        self.assertIn("Your keycard opened the vault corridor", prompt)
+        self.assertIn("Active broadcast crisis: Morning News Hot-Mic", prompt)
+        self.assertIn("Senior Control-Room Producer", prompt)
+        self.assertIn("Marcus refuses to apologize", prompt)
         self.assertEqual(prompt.count("Case detail 11."), 1)
-        self.assertIn("Forensic Contradiction", requests[0]["config"].system_instruction)
-        self.assertIn("award +15", requests[0]["config"].system_instruction)
-        self.assertIn("award +20 to +25", requests[0]["config"].system_instruction)
-        self.assertIn("75-point Rostova takeover threshold", requests[0]["config"].system_instruction)
+        self.assertIn("grounded risk", requests[0]["config"].system_instruction)
+        self.assertIn("approved line", requests[0]["config"].system_instruction)
+        self.assertIn("Award +15 to +25", requests[0]["config"].system_instruction)
+        self.assertIn("Penalize -15 to -25", requests[0]["config"].system_instruction)
 
 
 if __name__ == "__main__":

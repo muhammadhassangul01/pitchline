@@ -9,7 +9,7 @@ from brain.engine import EvalResult
 from brain.memory import (
     MEMORY_RETRIEVAL_TIMEOUT_SECONDS,
     fetch_caller_memory,
-    format_repeat_suspect_memory,
+    format_returning_caller_memory,
     get_cached_caller_memory,
     remember_caller_memory,
     save_caller_memory,
@@ -74,21 +74,21 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             memory,
-            "Previous case account: A solar monitoring startup. "
-            "Case disposition: ARREST WARRANT ISSUED.",
+            "Previous broadcast direction: A solar monitoring startup. "
+            "Broadcast outcome: NETWORK PULLED.",
         )
         self.assertNotIn("$", memory)
         self.assertNotIn("Bounty", memory)
         supabase_client.table.assert_called_once_with("pitches")
         query.eq.assert_called_once_with("caller_phone", "+1555123000005")
 
-    def test_returning_memory_identifies_the_phone_number_as_a_repeat_suspect(self):
-        memory = format_repeat_suspect_memory("Prior case: timeline contradicted.")
+    def test_returning_memory_identifies_a_previous_broadcast_caller(self):
+        memory = format_returning_caller_memory("Prior broadcast: advice was vague.")
 
         self.assertEqual(
             memory,
-            "RETURNING SUSPECT: This phone number has prior ALIBI case history. "
-            "Prior case: timeline contradicted.",
+            "RETURNING CALLER: This phone number has prior broadcast coaching history. "
+            "Prior broadcast: advice was vague.",
         )
 
     async def test_memory_timeout_merges_instant_cache_with_supabase(self):
@@ -193,7 +193,7 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(
                 captured_memory["value"],
-                format_repeat_suspect_memory(memory_text),
+                format_returning_caller_memory(memory_text),
             )
             for pin in set(main.rooms) - original_pins:
                 room = main.rooms.pop(pin)
@@ -251,7 +251,7 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(
                 captured_memory["value"],
-                format_repeat_suspect_memory(cached_memory),
+                format_returning_caller_memory(cached_memory),
             )
             for pin in set(main.rooms) - original_pins:
                 room = main.rooms.pop(pin)
@@ -283,7 +283,7 @@ class CallerMemoryTests(unittest.IsolatedAsyncioTestCase):
         memory = get_cached_caller_memory(caller_id)
         self.assertEqual(stored_pitches[0]["caller_phone"], caller_id)
         self.assertEqual(stored_pitches[0]["caller_memory"], memory)
-        self.assertIn("ARREST WARRANT ISSUED", memory)
+        self.assertIn("broadcast was PULLED", memory)
 
 
 if __name__ == "__main__":

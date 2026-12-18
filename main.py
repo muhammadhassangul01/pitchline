@@ -27,18 +27,19 @@ from twilio.twiml.voice_response import VoiceResponse
 from brain.engine import (
     EvalResult,
     evaluate_turn,
-    guard_interrogator_reply,
+    guard_live_reply,
     guard_voice_reply,
     spoken_reply_chunks,
     stream_shark_reply,
 )
 from brain.memory import (
     fetch_caller_memory,
-    format_repeat_suspect_memory,
+    format_returning_caller_memory,
     get_cached_caller_memory,
     remember_caller_memory,
     save_caller_memory,
 )
+from brain.scenarios import BROADCAST_BRIEFINGS, BROADCAST_SCENARIOS
 
 load_dotenv()
 
@@ -50,15 +51,11 @@ INDEX_FILE = BASE_DIR / "static" / "index.html"
 MAX_TURN_LENGTH = 2_000
 _SUMMARY_OUTCOME = re.compile(
     r"\s*,?\s*(?:and\s+)?(?:successfully\s+)?"
-    r"(?:(?:the\s+)?founder\s+)?(?:officially\s+)?"
-    r"(?:accepted\s+(?:(?:Elena|the investor)'s\s+|the\s+)?(?:offer|deal|investment)|"
-    r"closed\s+(?:a|the)\s+deal(?:\s+with\s+\w+)?|"
-    r"(?:received|secured)\s+(?:funding|an investment)|"
-    r"(?:was|were)\s+(?:funded|rejected)|"
-    r"(?:was|were)\s+(?:cleared|granted\s+federal\s+immunity)|"
-    r"federal\s+immunity\s+was\s+granted|"
-    r"an?\s+arrest\s+warrant\s+was\s+issued|"
-    r"(?:investors|Elena)\s+(?:declined|rejected)\b.*)"
+    r"(?:(?:the\s+)?caller\s+)?(?:officially\s+)?"
+    r"(?:locked\s+(?:the\s+)?(?:final\s+)?(?:on-air\s+)?(?:line|statement)|"
+    r"(?:the\s+)?(?:broadcast|feed)\s+(?:was\s+)?(?:saved|pulled)|"
+    r"(?:broadcast|feed)\s+(?:was\s+)?(?:restored|taken\s+off\s+air)|"
+    r"lead\s+sponsors\s+(?:are\s+)?pulling\s+out\b.*)"
     r"(?:[.!?].*)?$",
     re.IGNORECASE,
 )
@@ -76,55 +73,20 @@ _ACCEPTANCE_RE = re.compile(
 )
 SILENCE_JAB_SECONDS = 6
 MAX_SILENCE_JABS = 2
-CRIME_SCENARIOS = (
-    "Meridian Bank Vault Heist: the reserve vault was emptied at 12:04 AM.",
-    "Sabotaged AI Data Center: a cooling-system override shut down a regional data center.",
-    "Stolen Defense Prototype: a classified drone prototype vanished during a blackout.",
-)
-CRIME_BRIEFINGS = (
-    {
-        "title": "Meridian Bank Vault Heist",
-        "suspect_role": "Night-Shift Security Contractor",
-        "what_happened": "The reserve vault was emptied at 12:04 AM.",
-        "where_seen": "Your keycard opened the vault corridor at 11:58 PM, and a witness saw your car leave the alley.",
-        "opening_greeting": (
-            "Detective Vance, Federal Crimes. Your keycard was logged at the "
-            "Meridian vault at 11:58 PM—where were you at midnight?"
-        ),
-    },
-    {
-        "title": "Sabotaged AI Data Center",
-        "suspect_role": "Overnight Infrastructure Technician",
-        "what_happened": "A cooling-system override shut down the regional AI data center at 12:04 AM.",
-        "where_seen": "Your employee badge appeared on two floors within four minutes of the cooling override.",
-        "opening_greeting": (
-            "Detective Vance, Federal Crimes. Your badge hit two floors as the "
-            "data center cooling failed—where were you?"
-        ),
-    },
-    {
-        "title": "Stolen Defense Prototype",
-        "suspect_role": "Classified Flight-Test Pilot",
-        "what_happened": "A classified drone prototype vanished during a midnight blackout.",
-        "where_seen": "A loading-bay witness placed you beside the prototype moments before the blackout.",
-        "opening_greeting": (
-            "Detective Vance, Federal Crimes. A witness saw you beside the drone "
-            "bay before blackout—where were you?"
-        ),
-    },
-)
 BRIEFING_FIELDS = ("suspect_role", "what_happened", "where_seen")
-SILENCE_JAB = "Hello? The timeline is still running—where were you when the alarm tripped?"
-VANCE_TAKEOVER_FRAGMENT = "All right, your timeline holds up, and that witness checks out, but—"
-ROSTOVA_TAKEOVER_LINE = "Step back, Vance—Federal jurisdiction now."
-ROSTOVA_DEAL_CLOSING_LINE = "Your immunity is granted. The case is closed—check your ALIBI screen."
+SILENCE_JAB = "The red light comes back soon. What exactly am I supposed to say?"
+TALENT_TAKEOVER_FRAGMENT = "I'm not apologising for that. The sponsors can pull out if they want—"
+ELENA_TAKEOVER_LINE = "Lead sponsors are pulling out. Give me the exact final line for air."
+ELENA_FINAL_LOCK_LINE = "Lead sponsors are pulling out. That line saves the broadcast—lock it for air, yes or no?"
+BROADCAST_SAVED_LINE = "Broadcast Saved // Back On Air"
+NETWORK_PULLED_LINE = "Network Pulled // Dead Air"
 
 
 def _ensure_briefing(state: dict[str, Any]) -> dict[str, Any]:
     scenario = state.get("scenario")
     existing = state.get("briefing")
     try:
-        scenario_index = CRIME_SCENARIOS.index(scenario)
+        scenario_index = BROADCAST_SCENARIOS.index(scenario)
     except ValueError:
         existing_title = state.get("title") or (
             existing.get("title") if isinstance(existing, dict) else None
@@ -132,13 +94,13 @@ def _ensure_briefing(state: dict[str, Any]) -> dict[str, Any]:
         scenario_index = next(
             (
                 index
-                for index, default in enumerate(CRIME_BRIEFINGS)
+                for index, default in enumerate(BROADCAST_BRIEFINGS)
                 if default["title"] == existing_title
             ),
             0,
         )
 
-    briefing = copy.deepcopy(CRIME_BRIEFINGS[scenario_index])
+    briefing = copy.deepcopy(BROADCAST_BRIEFINGS[scenario_index])
     if isinstance(existing, dict):
         briefing.update(
             {
@@ -201,7 +163,7 @@ last_supabase_heartbeat: float | None = None
 supabase_heartbeat_status = "unknown"
 SUPABASE_HEARTBEAT_INTERVAL_SECONDS = 24 * 60 * 60
 TWILIO_HANGUP_DELAY_SECONDS = 105
-app = FastAPI(title="ALIBI")
+app = FastAPI(title="NINETY TO AIR")
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 
@@ -309,7 +271,7 @@ async def _load_pitch(pitch_id: str) -> dict[str, Any] | None:
 
 
 def _new_state(clock_seconds: int = 90) -> dict[str, Any]:
-    scenario = secrets.choice(CRIME_SCENARIOS)
+    scenario = secrets.choice(BROADCAST_SCENARIOS)
     state = {
         "scenario": scenario,
         "deal_meter": 40,
@@ -390,15 +352,14 @@ def _opening_greeting(state: dict[str, Any]) -> str:
     briefing = state.get("briefing")
     if isinstance(briefing, dict) and briefing.get("opening_greeting"):
         return str(briefing["opening_greeting"])
-    case_title = str(state.get("scenario", "Federal case")).split(":", 1)[0]
+    case_title = str(state.get("scenario", "Broadcast crisis")).split(":", 1)[0]
     return (
-        f"Detective Vance, Federal Crimes. Your timeline places you at the "
-        f"{case_title}—where were you?"
+        f"You're live in the {case_title}. The commercial break is running—what's my line?"
     )
 
 
 def _termination_reason(state: dict[str, Any]) -> str | None:
-    if state.get("deal_closed"):
+    if state.get("deal_closed") or state.get("deal_meter", 0) >= 100:
         return "deal_closed"
     if state.get("clock_seconds", 0) <= 0:
         return "timeout"
@@ -469,27 +430,25 @@ async def _send_simulators(room: Room, message: dict[str, Any]) -> None:
 
 def _build_verdict(room: Room, pitch_id: str) -> dict[str, Any]:
     state = room.state
-    funded = state["deal_meter"] >= 65
+    funded = state["deal_closed"] or state["deal_meter"] >= 100
     founder_summary = next(
         (
             item["text"]
             for item in reversed(state["history"])
             if item.get("role") == "user"
         ),
-        "Suspect gave no case account.",
+        "Caller gave no broadcast direction.",
     )
     summary = _clean_startup_summary(state.get("startup_summary") or founder_summary)
     summary = summary.rstrip(".!?")
-    if state["deal_closed"]:
-        summary = f"{summary}. Federal immunity was granted."
-    elif funded:
-        summary = f"{summary}. The suspect was cleared."
+    if funded:
+        summary = f"{summary}. The broadcast was saved and cleared for air."
     else:
-        summary = f"{summary}. An arrest warrant was issued."
+        summary = f"{summary}. The network pulled the broadcast."
     if funded:
         return {
             "type": "term_sheet",
-            "title": "CLEARED // FEDERAL IMMUNITY GRANTED",
+            "title": "BROADCAST SAVED // BACK ON AIR",
             "outcome": "FUNDED",
             "pitch_id": pitch_id,
             "room_id": room.room_id,
@@ -498,14 +457,14 @@ def _build_verdict(room: Room, pitch_id: str) -> dict[str, Any]:
             "deal_meter": state["deal_meter"],
             "summary": summary,
             "terms": [
-                "Verified alibi accepted",
-                "Federal immunity granted",
-                "Case cleared for release",
+                "Sponsor-safe statement locked",
+                "Broadcast cleared for air",
+                "Live feed restored",
             ],
         }
     return {
         "type": "rejection",
-        "title": "ARREST WARRANT ISSUED",
+        "title": "FEED PULLED // DEAD AIR",
         "outcome": "NOT FUNDED",
         "pitch_id": pitch_id,
         "room_id": room.room_id,
@@ -517,7 +476,7 @@ def _build_verdict(room: Room, pitch_id: str) -> dict[str, Any]:
         "roast": (
             state["alerts"][-1]["message"]
             if state["alerts"]
-            else "The numbers did not make the case. Come back with customers, not adjectives."
+            else "The advice was not clear enough. Try a direct, accountable response."
         ),
     }
 
@@ -527,14 +486,14 @@ def _clean_summary(summary: str) -> str:
     first_sentence = re.match(r".*?[.!?](?:\s|$)", sentence)
     if first_sentence:
         return first_sentence.group(0).strip()
-    return f"{sentence.rstrip('.!?')}." if sentence else "Suspect gave no case account."
+    return f"{sentence.rstrip('.!?')}." if sentence else "Caller gave no broadcast direction."
 
 
 def _clean_startup_summary(summary: str) -> str:
     summary = _clean_summary(summary)
     summary = _SUMMARY_OUTCOME.sub("", summary).strip(" ,;:.!?")
     if not summary:
-        return "Suspect gave no case account."
+        return "Caller gave no broadcast direction."
     return summary if summary.endswith((".", "!", "?")) else f"{summary}."
 
 
@@ -562,11 +521,11 @@ async def _finish_room(
     closing_line_override: str | None = None,
 ) -> None:
     end_messages = {
-        "timeout": "The interrogation clock expired.",
-        "meter_zero": "Alibi Clearance fell to zero.",
-        "deal_closed": "Special Agent Rostova granted federal immunity.",
-        "investor_hangup": "The federal agent terminated the call.",
-        "founder_end": "The suspect ended the call.",
+        "timeout": "Commercial break ended before the broadcast was cleared.",
+        "meter_zero": "Live readiness fell to zero.",
+        "deal_closed": "The final on-air line was locked. Back on air.",
+        "producer_hangup": "The executive producer ended the call.",
+        "founder_end": "The control-room caller ended the call.",
     }
     if reason not in end_messages:
         raise ValueError(f"Unknown call termination reason: {reason}")
@@ -575,15 +534,13 @@ async def _finish_room(
             return
         pitch_id = str(uuid4())
         active_shark = room.state["active_shark"]
-        funded = room.state["deal_meter"] >= 65
+        funded = room.state["deal_closed"] or room.state["deal_meter"] >= 100
         if closing_line_override:
             closing_line = closing_line_override
-        elif room.state["deal_closed"]:
-            closing_line = ROSTOVA_DEAL_CLOSING_LINE
         elif funded:
-            closing_line = "Your alibi is verified. Federal immunity is granted."
+            closing_line = BROADCAST_SAVED_LINE
         else:
-            closing_line = "Your timeline doesn't hold. An arrest warrant is being issued."
+            closing_line = NETWORK_PULLED_LINE
         room.state["ended"] = True
         room.state["end_reason"] = reason
         room.state["status"] = "closing"
@@ -614,9 +571,8 @@ async def _finish_room(
         }
         memory_summary = _clean_summary(pitch["startup_summary"]).rstrip(".!?")
         pitch["caller_memory"] = (
-            f"The suspect gave this account: {memory_summary}; the case received a "
-            f"{'CLEARED' if pitch['verdict'] == 'FUNDED' else 'ARREST WARRANT ISSUED'} "
-            "verdict."
+            f"The caller gave this broadcast direction: {memory_summary}; the broadcast was "
+            f"{'SAVED' if pitch['verdict'] == 'FUNDED' else 'PULLED'}."
         )
         remember_caller_memory(room.caller_phone, pitch["caller_memory"])
 
@@ -688,18 +644,96 @@ async def _finish_room(
     )
 
 
-async def _clock_loop(room: Room) -> None:
+async def _clock_loop(
+    room: Room,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> None:
     while True:
-        await asyncio.sleep(1)
+        await sleep(1)
         async with room.lock:
             if room.state["ended"]:
                 return
             room.state["clock_seconds"] = max(0, room.state["clock_seconds"] - 1)
             seconds_left = room.state["clock_seconds"]
+            takeover = _claim_takeover(room.state)
         await _broadcast_state(room)
+        if takeover:
+            await _emit_clock_takeover(room)
         if seconds_left <= 0:
             await _finish_room(room, "timeout")
             return
+
+
+def _claim_takeover(state: dict[str, Any]) -> bool:
+    if (
+        state.get("active_shark", 1) == 1
+        and not state.get("takeover_logged", False)
+        and (state.get("deal_meter", 0) >= 75 or state.get("clock_seconds", 90) <= 35)
+    ):
+        state["active_shark"] = 2
+        state["takeover_logged"] = True
+        state["alerts"].append(
+            {
+                "message": "Executive Producer Elena Vance has joined the shared earpiece line.",
+                "level": "takeover",
+            }
+        )
+        return True
+    return False
+
+
+def _elena_takeover_line(deal_meter: int) -> str:
+    return ELENA_FINAL_LOCK_LINE if deal_meter >= 85 else ELENA_TAKEOVER_LINE
+
+
+def _elena_relay_config() -> dict[str, Any]:
+    return {
+        "type": "config",
+        "language": {
+            "code": "en-GB",
+            "ttsProvider": "ElevenLabs",
+            "voice": os.getenv("ELENA_VOICE_ID", "EXAVQu4vr4xnSDxMaL"),
+        },
+    }
+
+
+async def _emit_clock_takeover(room: Room) -> None:
+    async with room.lock:
+        if room.state["ended"]:
+            return
+        meter = room.state["deal_meter"]
+        line = _elena_takeover_line(meter)
+        room.state["elena_offer_made"] = True
+        room.state["history"].extend(
+            (
+                {
+                    "role": "assistant",
+                    "text": TALENT_TAKEOVER_FRAGMENT,
+                    "shark": 1,
+                },
+                {"role": "assistant", "text": line, "shark": 2},
+            )
+        )
+    await _broadcast_state(room)
+    await _send_relays(
+        room,
+        {"type": "text", "token": TALENT_TAKEOVER_FRAGMENT, "last": True},
+    )
+    await _send_simulators(
+        room,
+        {
+            "type": "token",
+            "token": TALENT_TAKEOVER_FRAGMENT,
+            "last": True,
+            "shark": 1,
+        },
+    )
+    await _send_relays(room, _elena_relay_config())
+    await _send_relays(room, {"type": "text", "token": line, "last": True})
+    await _send_simulators(
+        room,
+        {"type": "token", "token": line, "last": True, "shark": 2},
+    )
 
 
 def _start_clock(room: Room) -> None:
@@ -736,19 +770,26 @@ async def _record_turn(
         async with room.lock:
             if not room.state["ended"]:
                 room.state["deal_closed"] = True
-                room.state["deal_meter"] = max(65, room.state["deal_meter"])
+                room.state["deal_meter"] = 100
         await _finish_room(
             room,
             "deal_closed",
-            closing_line_override=ROSTOVA_DEAL_CLOSING_LINE,
+            closing_line_override=BROADCAST_SAVED_LINE,
         )
         return
     _start_clock(room)
     await _broadcast_state(room)
 
-    async def send_if_open(token: str, last: bool) -> bool:
+    async def send_if_open(
+        token: str,
+        last: bool,
+        allow_agent_collision: bool = False,
+    ) -> bool:
         async with room.lock:
-            if room.state["ended"]:
+            if room.state["ended"] or (
+                not allow_agent_collision
+                and room.state["active_shark"] != active_shark
+            ):
                 return False
             await send_voice(token, last)
             return True
@@ -773,7 +814,7 @@ async def _record_turn(
             briefing=briefing,
         ):
             parts.append(token)
-            safe_words = guard_interrogator_reply("".join(parts)).split()
+            safe_words = guard_live_reply("".join(parts)).split()
             if safe_words[: len(emitted_words)] == emitted_words:
                 new_words = safe_words[len(emitted_words) :]
             else:
@@ -789,7 +830,7 @@ async def _record_turn(
                 reply_started = True
         if delivered and reply_started:
             delivered = await send_if_open("", True)
-        return guard_interrogator_reply("".join(parts)), delivered
+        return guard_live_reply("".join(parts)), delivered
 
     evaluation_task = asyncio.create_task(
         evaluate_turn(
@@ -821,6 +862,7 @@ async def _record_turn(
             early_deal_closed
             or early_clock <= 0
             or early_meter <= 0
+            or early_meter >= 100
             or early_evaluation.should_hang_up
         ):
             async def no_reply() -> tuple[str, bool]:
@@ -912,14 +954,14 @@ async def _record_turn(
                     and elena_offer_made
                     and room.state["elena_offer_made"]
                 )
-                if deal_closed:
-                    room.state["deal_closed"] = True
                 room.state["deal_meter"] = max(
                     0,
                     min(100, room.state["deal_meter"] + result.deal_meter_delta),
                 )
-                if deal_closed:
-                    room.state["deal_meter"] = max(65, room.state["deal_meter"])
+                if deal_closed or room.state["deal_meter"] >= 100:
+                    deal_closed = True
+                    room.state["deal_closed"] = True
+                    room.state["deal_meter"] = 100
                 room.state["valuation"] = max(
                     0,
                     room.state["valuation"] + result.valuation_delta,
@@ -939,21 +981,7 @@ async def _record_turn(
                         {"message": result.verdict_note, "level": "info"}
                     )
                     room.state["alerts"] = room.state["alerts"][-30:]
-                takeover = False
-                if room.state["deal_meter"] >= 75:
-                    if (
-                        room.state["active_shark"] == 1
-                        and not room.state["takeover_logged"]
-                    ):
-                        room.state["active_shark"] = 2
-                        room.state["takeover_logged"] = True
-                        takeover = True
-                        room.state["alerts"].append(
-                            {
-                                "message": "Federal jurisdiction transferred to Special Agent Rostova.",
-                                "level": "takeover",
-                            }
-                        )
+                takeover = _claim_takeover(room.state)
                 should_end = (
                     deal_closed
                     or room.state["clock_seconds"] <= 0
@@ -967,15 +995,18 @@ async def _record_turn(
                 elif room.state["deal_meter"] <= 0:
                     end_reason = "meter_zero"
                 elif result.should_hang_up:
-                    end_reason = "investor_hangup"
+                    end_reason = "producer_hangup"
             else:
                 should_end = False
                 takeover = False
 
     if not should_end and reply:
         async with room.lock:
-            if room.state["status"] not in {"closing", "ended"}:
-                reply = guard_interrogator_reply(reply)
+            if (
+                room.state["status"] not in {"closing", "ended"}
+                and room.state["active_shark"] == active_shark
+            ):
+                reply = guard_live_reply(reply)
             else:
                 reply = ""
     if not takeover:
@@ -996,32 +1027,19 @@ async def _record_turn(
                 {"type": "assistant", "text": reply, "shark": active_shark},
             )
         if not reply_started:
-            await send_if_open(VANCE_TAKEOVER_FRAGMENT, True)
-        await _send_relays(
-            room,
-            {
-                "type": "config",
-                "language": {
-                    "code": "en-US",
-                    "ttsProvider": "ElevenLabs",
-                    "voice": os.getenv(
-                        "ROSTOVA_VOICE_ID",
-                        os.getenv("ELENA_VOICE_ID", "EXAVQu4vr4xnSDxMaL"),
-                    ),
-                },
-            },
-        )
-        hijack_line = guard_voice_reply(
-            ROSTOVA_TAKEOVER_LINE
-        )
-        await send_if_open(hijack_line, True)
+            await send_if_open(TALENT_TAKEOVER_FRAGMENT, True, True)
+        await _send_relays(room, _elena_relay_config())
+        async with room.lock:
+            takeover_meter = room.state["deal_meter"]
+        hijack_line = guard_voice_reply(_elena_takeover_line(takeover_meter))
+        await send_if_open(hijack_line, True, True)
         async with room.lock:
             if room.state["status"] not in {"closing", "ended"}:
                 if not reply_started:
                     room.state["history"].append(
                         {
                             "role": "assistant",
-                            "text": VANCE_TAKEOVER_FRAGMENT,
+                            "text": TALENT_TAKEOVER_FRAGMENT,
                             "shark": 1,
                         }
                     )
@@ -1036,12 +1054,12 @@ async def _record_turn(
             {
                 "type": "alert",
                 "level": "takeover",
-                "message": "Special Agent Rostova has seized the line under federal jurisdiction.",
+                "message": "Executive Producer Elena Vance has taken over the shared earpiece line.",
             },
         )
 
     if should_end:
-        await _finish_room(room, end_reason or "investor_hangup")
+        await _finish_room(room, end_reason or "producer_hangup")
         return
 
     if reply and reply_delivered:
@@ -1070,9 +1088,23 @@ async def _pair_relay(websocket: WebSocket, room: Room) -> None:
         room.state["call_started"] = True
     _start_clock(room)
     await _broadcast_state(room)
+    await _send_relays(
+        room,
+        {
+            "type": "config",
+            "language": {
+                "code": "en-US",
+                "ttsProvider": "ElevenLabs",
+                "voice": os.getenv(
+                    "ON_AIR_TALENT_VOICE_ID",
+                    os.getenv("DETECTIVE_VANCE_VOICE_ID", "pNInz6obpgDQGcFmaJgB"),
+                ),
+            },
+        },
+    )
     await _broadcast(
         room,
-        {"type": "alert", "level": "info", "message": "A suspect joined the federal wiretap."},
+        {"type": "alert", "level": "info", "message": "The caller joined the live earpiece line."},
     )
 
 
@@ -1131,10 +1163,13 @@ async def twiml(request: Request) -> Response:
         interruptible=True,
         interrupt_sensitivity=interrupt_sensitivity,
         welcome_greeting=os.getenv(
-            "DETECTIVE_VANCE_WELCOME_GREETING",
+            "EARPIECE_WELCOME_GREETING",
             os.getenv(
-                "VICTOR_WELCOME_GREETING",
-                "Detective Vance, Federal Crimes. Enter your four-digit case PIN.",
+                "DETECTIVE_VANCE_WELCOME_GREETING",
+                os.getenv(
+                    "VICTOR_WELCOME_GREETING",
+                    "NINETY TO AIR control room. Enter your four-digit Sync Code.",
+                ),
             ),
         ),
     )
@@ -1210,7 +1245,7 @@ async def create_room(request: RoomCreate | None = None) -> dict[str, Any]:
 async def lookup_room_by_pin(pin: str) -> dict[str, Any]:
     room = _room_for(pin)
     if room is None:
-        raise HTTPException(status_code=404, detail="Pitch Room not found")
+        raise HTTPException(status_code=404, detail="Broadcast room not found")
     return _room_document(room)
 
 
@@ -1218,7 +1253,7 @@ async def lookup_room_by_pin(pin: str) -> dict[str, Any]:
 async def lookup_room(room_id: str, founder_id: str | None = None) -> dict[str, Any]:
     room = _room_for_binding(room_id, room_id, founder_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="Pitch Room not found")
+        raise HTTPException(status_code=404, detail="Broadcast room not found")
     return _room_document(room)
 
 
@@ -1229,7 +1264,7 @@ async def get_room_verdict(
 ) -> dict[str, Any]:
     room = _room_for_binding(room_id, room_id, founder_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="Pitch Room not found")
+        raise HTTPException(status_code=404, detail="Broadcast room not found")
     async with room.lock:
         card = room.state.get("verdict_card")
         if not card:
@@ -1269,9 +1304,9 @@ async def simulator_socket(websocket: WebSocket, room_ref: str) -> None:
     async def send_voice(token: str, last: bool) -> None:
         if room is None:
             raise RuntimeError("Simulator WebSocket has not joined a room")
-        if token == VANCE_TAKEOVER_FRAGMENT:
+        if token == TALENT_TAKEOVER_FRAGMENT:
             shark = 1
-        elif token == ROSTOVA_TAKEOVER_LINE:
+        elif token in {ELENA_TAKEOVER_LINE, ELENA_FINAL_LOCK_LINE}:
             shark = 2
         else:
             shark = room.state["active_shark"]
@@ -1527,7 +1562,7 @@ async def twilio_socket(websocket: WebSocket) -> None:
                 async with active_room.lock:
                     if room is not active_room:
                         continue
-                    active_room.state["caller_memory"] = format_repeat_suspect_memory(
+                    active_room.state["caller_memory"] = format_returning_caller_memory(
                         memory
                     )
                     active_room.caller_phone = caller_id
@@ -1654,7 +1689,7 @@ async def twilio_socket(websocket: WebSocket) -> None:
                     if memory:
                         async with candidate.lock:
                             candidate.state["caller_memory"] = (
-                                format_repeat_suspect_memory(str(memory)[:1_000])
+                                format_returning_caller_memory(str(memory)[:1_000])
                             )
                 elif not pin and room is None:
                     room = await _create_room()
@@ -1669,7 +1704,7 @@ async def twilio_socket(websocket: WebSocket) -> None:
                     async with room.lock:
                         room.caller_phone = caller_id
                         if not room.state.get("caller_memory") and cached_memory:
-                            room.state["caller_memory"] = format_repeat_suspect_memory(
+                            room.state["caller_memory"] = format_returning_caller_memory(
                                 cached_memory
                             )
                         needs_memory_lookup = not room.state.get("caller_memory")
@@ -1689,7 +1724,7 @@ async def twilio_socket(websocket: WebSocket) -> None:
                     candidate = _room_for(pin_digits)
                     if candidate is None:
                         pin_digits = ""
-                        await send_voice("That Pitch Room PIN was not found. Enter the four digits again.", True)
+                        await send_voice("That Sync Code was not found. Enter the four digits again.", True)
                     else:
                         await bind_room(candidate)
                 continue
